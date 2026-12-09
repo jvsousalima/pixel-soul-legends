@@ -1,0 +1,612 @@
+--!strict
+--[[
+	GameConstants.luau — Constantes globais de design, economia e segurança (Fase 1, Orquestrador).
+
+	- Módulo puro: sem Instances e sem userdata (cores em hex) para rodar também no Lune.
+	- Valores marcados [BALANCEAMENTO] são propostas aprovadas no Gate 1 e podem ser ajustados
+	  sem mudar contratos.
+	- NewProfileTemplate() é a única fonte do formato inicial do ProfileData.
+]]
+
+local Types = require("../Types")
+
+type Rarity = Types.Rarity
+type Element = Types.Element
+type CurrencyId = Types.CurrencyId
+
+local GameConstants = {}
+
+-- =====================================================================
+-- Identidade
+-- =====================================================================
+
+GameConstants.Game = {
+	Name = "Pixel Soul Legends",
+	Theme = "Arcanepunk Celestial",
+	Version = "0.1.0",
+	SchemaVersion = 1,
+	MaxPlayers = 24,
+}
+
+-- =====================================================================
+-- Persistência
+-- =====================================================================
+
+GameConstants.Persistence = {
+	ProfileStoreName = "PlayerProfiles_v1",
+	-- Padrão exigido pelo RTBF automático da Roblox: "User_{UserId}".
+	ProfileKeyPrefix = "User_",
+	-- Sem API Services (Studio não publicado) o ProfileStore cai no mock em memória sozinho.
+	-- Studio com API Services DESLIGADO: ProfileStore usa mock em memória automaticamente.
+	-- Studio com API Services LIGADO: grava no DataStore real, a menos que isto seja true.
+	ForceMockInStudio = false,
+	-- Idempotência de ProcessReceipt: PurchaseId -> unix, podado por idade e por teto.
+	MaxProcessedPurchaseIds = 500,
+	PurchaseIdRetentionSeconds = 30 * 86400,
+	-- Convenção de migração: subir Game.SchemaVersion e registrar Migrations[versãoAnterior]
+	-- no DataService (Agente 1). Migrações são puras, idempotentes e só adicionam/convertem campos.
+	-- [ETAPA 2] Stores auxiliares; chaves de jogador sempre ProfileKeyPrefix .. UserId (RTBF).
+	TradeAuditStoreName = "TradeAudit_v1",
+	AuctionEscrowStoreName = "AuctionEscrow_v1",
+	GuildStoreName = "Guilds_v1",
+	KickMessageSessionLocked = "Seu perfil está aberto em outro servidor. Tente novamente em alguns segundos.",
+	KickMessageLoadFailed = "Não foi possível carregar seu perfil com segurança. Tente entrar novamente.",
+}
+
+-- =====================================================================
+-- Raridades (7 níveis)
+-- =====================================================================
+
+local RarityOrder: { Rarity } = { "Common", "Rare", "Epic", "Legendary", "Mythic", "Secret", "Divine" }
+
+local RarityRank: { [Rarity]: number } = {
+	Common = 1,
+	Rare = 2,
+	Epic = 3,
+	Legendary = 4,
+	Mythic = 5,
+	Secret = 6,
+	Divine = 7,
+}
+
+GameConstants.Rarity = {
+	Order = RarityOrder,
+	Rank = RarityRank,
+	DisplayName = {
+		Common = "Comum",
+		Rare = "Raro",
+		Epic = "Épico",
+		Legendary = "Lendário",
+		Mythic = "Mítico",
+		Secret = "Secreto",
+		Divine = "Divino",
+	} :: { [Rarity]: string },
+	-- Cor principal (bordas, textos, partículas). Paleta Arcanepunk Celestial, sem roxo neon.
+	ColorHex = {
+		Common = "#A8B0BC",
+		Rare = "#3D8BE0",
+		Epic = "#8C6BB8",
+		Legendary = "#F2A51A",
+		Mythic = "#E0344F",
+		Secret = "#17B3A3",
+		Divine = "#FFF1B8",
+	} :: { [Rarity]: string },
+	-- Fundo dos retratos (seção 4.2C do CLAUDE.md).
+	PortraitBackgroundHex = {
+		Common = "#2B303B",
+		Rare = "#1E293B",
+		Epic = "#4C1D95",
+		Legendary = "#B45309",
+		Mythic = "#9F1239",
+		Secret = "#0F766E",
+		Divine = "#0F766E",
+	} :: { [Rarity]: string },
+	-- [BALANCEAMENTO] Ouro recebido ao vender/auto-vender um herói desta raridade.
+	SellGold = {
+		Common = 20,
+		Rare = 60,
+		Epic = 200,
+		Legendary = 800,
+		Mythic = 3000,
+		Secret = 10000,
+		Divine = 25000,
+	} :: { [Rarity]: number },
+	-- Raridades que podem ser auto-vendidas (nunca Legendary ou acima).
+	AutoSellAllowed = {
+		Common = true,
+		Rare = true,
+		Epic = true,
+		Legendary = false,
+		Mythic = false,
+		Secret = false,
+		Divine = false,
+	} :: { [Rarity]: boolean },
+}
+
+-- =====================================================================
+-- Elementos
+-- =====================================================================
+
+local ElementOrder: { Element } = { "Fire", "Water", "Nature", "Light", "Dark" }
+
+GameConstants.Element = {
+	Order = ElementOrder,
+	DisplayName = {
+		Fire = "Fogo",
+		Water = "Água",
+		Nature = "Natureza",
+		Light = "Luz",
+		Dark = "Trevas",
+	} :: { [Element]: string },
+	ColorHex = {
+		Fire = "#F2643A",
+		Water = "#3AA0F2",
+		Nature = "#5BBF4A",
+		Light = "#F5D45B",
+		Dark = "#3E3A6B",
+	} :: { [Element]: string },
+	-- Facção temática de cada elemento (Arcanepunk Celestial).
+	Faction = {
+		Fire = "Forja Solar",
+		Water = "Maré Alquímica",
+		Nature = "Jardim de Engrenagens",
+		Light = "Observatório Áureo",
+		Dark = "Relojoaria do Eclipse",
+	} :: { [Element]: string },
+	-- Atacante -> lista de elementos sobre os quais tem vantagem.
+	StrongAgainst = {
+		Fire = { "Nature" },
+		Water = { "Fire" },
+		Nature = { "Water" },
+		Light = { "Dark" },
+		Dark = { "Light" },
+	} :: { [Element]: { Element } },
+	AdvantageMultiplier = 1.25, -- [BALANCEAMENTO]
+	DisadvantageMultiplier = 0.8, -- [BALANCEAMENTO] Fire/Water/Nature no sentido inverso
+}
+
+-- =====================================================================
+-- Time e Combate
+-- =====================================================================
+
+GameConstants.Team = {
+	HeroSlots = 4,
+	PetSlots = 1,
+	PetSlotIndex = 5, -- slot do pet no combate
+	FirstEnemySlot = 6,
+}
+
+GameConstants.Combat = {
+	TickSeconds = 0.2, -- 5 Hz fixo; 2x/3x roda 2/3 passos por tick (não aumenta a frequência)
+	MaxStepsPerTick = 3,
+	MaxEnergy = 100,
+	EnergyPerBasic = 20,
+	EnergyOnHitTaken = 10,
+	MaxEnemiesPerWave = 5,
+	MaxWaves = 10,
+	MaxTicksPerBattle = 1800, -- 6 min de simulação em 1x; ao estourar = derrota
+	DefenseScaling = 300, -- dano * Scaling / (Scaling + Defesa) [BALANCEAMENTO]
+	MinDamage = 1,
+	CritChanceCap = 0.75,
+	BaseCritDamage = 0.5,
+	-- Janela tática: Ultimate manual dentro do telegraph interrompe o chefe.
+	InterruptDamageBonus = 0.35,
+	InterruptLootBonus = 0.35,
+	DefaultTelegraphWindowTicks = 10, -- 2 s em 1x
+	MaxConcurrentBattles = 24,
+	MaxEventsPerPacket = 64,
+	ResultScreenSeconds = 3,
+}
+
+GameConstants.Speed = {
+	Allowed = { 1, 2, 3 } :: { number },
+	FreeMaxSpeed = 2, -- 1x e 2x grátis
+	GamepassMaxSpeed = 3, -- gamepass "SpeedBoost" libera 3x
+}
+
+-- =====================================================================
+-- Progressão [BALANCEAMENTO]
+-- =====================================================================
+
+GameConstants.Progression = {
+	MaxAccountLevel = 100,
+	AccountXpBase = 100, -- XP para subir do nível L = floor(Base * L ^ Exponent)
+	AccountXpExponent = 1.5,
+	MaxHeroLevel = 80,
+	MaxHeroLevelAwakened = 100,
+	HeroLevelGoldBase = 40, -- custo em ouro do nível L = floor(Base * L ^ Exponent)
+	HeroLevelGoldExponent = 1.35,
+	MaxLevelsPerRequest = 10,
+	MaxMergeMaterials = 10,
+	MaxPetLevel = 50,
+	PetLevelGoldBase = 60,
+	PetLevelGoldExponent = 1.4,
+	StoryChapters = 10,
+	StagesPerChapter = 10,
+}
+
+-- =====================================================================
+-- Gacha [BALANCEAMENTO + COMPLIANCE]
+-- =====================================================================
+
+GameConstants.Gacha = {
+	MultiCount = 10,
+	MaxSummonsPerRequest = 10,
+	-- Probabilidades exibidas na UI exatamente como estão aqui (somam 1).
+	StandardRates = {
+		Common = 0.5,
+		Rare = 0.3,
+		Epic = 0.14,
+		Legendary = 0.05,
+		Mythic = 0.009,
+		Secret = 0.0009,
+		Divine = 0.0001,
+	} :: { [Rarity]: number },
+	PetRates = {
+		Common = 0.55,
+		Rare = 0.28,
+		Epic = 0.12,
+		Legendary = 0.04,
+		Mythic = 0.009,
+		Secret = 0.0009,
+		Divine = 0.0001,
+	} :: { [Rarity]: number },
+	-- Soft pity: a partir do summon 40 sem Lendário+, +5 p.p. por summon (garantido no 60).
+	SoftPityStart = 40,
+	SoftPityRateStep = 0.05,
+	-- Hard pity: Mítico garantido a cada 200 summons sem Mítico+.
+	HardPity = 200,
+	HardPityRarity = "Mythic" :: Rarity,
+	ShinyChance = 0.01,
+	CostSingle = 50,
+	CostMulti = 450,
+	-- Moedas aceitas; PremiumGems some da lista quando ArePaidRandomItemsRestricted = true.
+	AllowedCurrencies = { "BoundGems", "PremiumGems" } :: { Types.SummonCurrency },
+	-- Casas decimais do PERCENTUAL exibido: 0.0001 -> "0.01%". A UI mostra também a taxa
+	-- efetiva atual quando o soft pity estiver ativo.
+	OddsPercentDecimals = 2,
+}
+
+-- =====================================================================
+-- Economia
+-- =====================================================================
+
+export type CurrencyRule = {
+	Transferable: boolean, -- pode ir para outro jogador (Trade)
+	AuctionAllowed: boolean, -- aceita na Auction House
+	-- true = NÃO pode pagar Summon se Policy.ArePaidRandomItemsRestricted (ou Policy não resolvida).
+	BlockedInGachaWhenRestricted: boolean,
+	MaxBalance: number,
+}
+
+GameConstants.Currency = {
+	Order = { "Gold", "BoundGems", "PremiumGems", "MarketShards" } :: { CurrencyId },
+	Rules = {
+		Gold = { Transferable = false, AuctionAllowed = false, BlockedInGachaWhenRestricted = false, MaxBalance = 1e12 },
+		BoundGems = {
+			Transferable = false,
+			AuctionAllowed = false,
+			BlockedInGachaWhenRestricted = false,
+			MaxBalance = 1e9,
+		},
+		PremiumGems = {
+			Transferable = false,
+			AuctionAllowed = false,
+			BlockedInGachaWhenRestricted = true,
+			MaxBalance = 1e9,
+		},
+		MarketShards = {
+			Transferable = true,
+			AuctionAllowed = true,
+			BlockedInGachaWhenRestricted = false,
+			MaxBalance = 1e9,
+		},
+	} :: { [CurrencyId]: CurrencyRule },
+	StartingGold = 500,
+	StartingBoundGems = 300,
+	-- Onboarding: a 1ª vitória (badge "Primeira Vitória") entrega +150 BoundGems, completando
+	-- 450 = o primeiro Summon 10x nos primeiros minutos.
+	FirstVictoryBoundGems = 150,
+}
+
+GameConstants.Economy = {
+	FriendBonusPerFriend = 0.05,
+	FriendBonusMax = 0.2,
+	OfflineCapSeconds = 12 * 3600,
+	VipOfflineBonusSeconds = 6 * 3600,
+	MaxOfflineCapSeconds = 18 * 3600,
+	OfflineMinSeconds = 60,
+	-- [APROVADO GATE 1] Tudo que nasce de Robux entra como PremiumGems (bloqueada no Gacha se restrito):
+	-- o bônus de +25% de gemas do VIP (calculado sobre BoundGems ganhas) e as 500 gemas diárias do VIP.
+	VipGemBonusPercent = 0.25,
+	VipGemBonusCurrency = "PremiumGems" :: CurrencyId,
+	VipDailyGems = 500,
+	VipDailyGemsCurrency = "PremiumGems" :: CurrencyId,
+	DoubleDropsMultiplier = 2,
+	-- Diminishing returns em estágios muito abaixo do nível da conta (anti auto-farm).
+	DiminishingReturns = {
+		LevelGap = 10, -- só vale se EnemyLevel < AccountLevel - LevelGap
+		WindowSeconds = 3600,
+		FreeClearsPerWindow = 20,
+		DecayPerClear = 0.05,
+		MinMultiplier = 0.2,
+		AppliesToGold = true,
+		AppliesToMarketShards = true,
+	},
+}
+
+GameConstants.Inventory = {
+	BaseHeroCapacity = 150,
+	BiggerBagBonus = 150,
+	BasePetCapacity = 50,
+	MorePetStorageBonus = 50,
+	BaseGearCapacity = 200,
+	BaseCrestCapacity = 100,
+	MaxSellPerRequest = 50,
+}
+
+-- =====================================================================
+-- Anti-Abuso / Trust Score
+-- =====================================================================
+
+GameConstants.Trust = {
+	-- Caminho padrão (todas as condições).
+	MinAccountLevel = 25,
+	MinChapterCleared = 5,
+	MinActivePlaySeconds = 3 * 3600,
+	MinAccountAgeDays = 14,
+	-- Caminho alternativo por progresso (contas novas legítimas).
+	AltMinAccountLevel = 40,
+	AltMinChapterCleared = 8,
+	AltMinActivePlaySeconds = 10 * 3600,
+	-- Limiares de detecção ficam em src/server/ServerConstants.luau (não replicam ao cliente).
+}
+
+-- =====================================================================
+-- [ETAPA 2] Mercado, Trade, Guildas
+-- =====================================================================
+
+GameConstants.Auction = {
+	SaleTax = 0.1, -- queimado
+	ListingFee = 0.02, -- não reembolsável
+	PriceFloorMultiplier = 0.5,
+	PriceCeilingMultiplier = 2.5,
+	MedianWindowSales = 50,
+	MinSlots = 3,
+	MaxSlots = 10,
+	LevelsPerExtraSlot = 10,
+	ListingDurationSeconds = 24 * 3600,
+	ResaleCooldownSeconds = 24 * 3600,
+}
+
+GameConstants.Trade = {
+	CountdownSeconds = 5,
+	MaxItemsPerSide = 8,
+	DisparityWarningRatio = 5,
+	RequestTimeoutSeconds = 60,
+	MaxAuditEntries = 20,
+}
+
+GameConstants.Mailbox = {
+	MaxItems = 100, -- ao lotar, entregas novas falham com erro tratado (nunca apagam itens)
+	DefaultExpirySeconds = 30 * 86400, -- itens expirados são podados no login
+}
+
+GameConstants.Guild = {
+	MaxMembers = 30,
+	CreateCostGold = 50000,
+}
+
+-- =====================================================================
+-- Retenção: Códigos, Badges, Quests, Index
+-- =====================================================================
+
+GameConstants.Codes = {
+	MilestoneLevels = { 15, 30, 45, 55 } :: { number },
+	MaxCodeLength = 24,
+	AttemptsPerMinute = 5,
+}
+
+GameConstants.Badges = {
+	QueueIntervalSeconds = 1,
+	RetryBaseSeconds = 2,
+	MaxRetries = 6,
+}
+
+GameConstants.Quests = {
+	DailyCount = 5,
+	WeeklyCount = 5,
+	LoginCycleDays = 7,
+	DaySeconds = 86400,
+	WeekSeconds = 7 * 86400,
+	-- Semana UTC começa na segunda: (os.time() + WeekOffsetSeconds) // WeekSeconds.
+	WeekOffsetSeconds = 3 * 86400,
+}
+
+GameConstants.Index = {
+	MaxGlobalBonusPercent = 0.1,
+}
+
+-- =====================================================================
+-- VIP Server / Servidores Privados
+-- =====================================================================
+
+GameConstants.PrivateServer = {
+	TrainingDummyMaxHp = 1e9,
+	TrainingDummyResetSeconds = 30,
+}
+
+-- =====================================================================
+-- Rede
+-- =====================================================================
+
+GameConstants.Network = {
+	RemoteFolderName = "PSLRemotes",
+	MaxStringLength = 64,
+	MaxIdLength = 48,
+	MaxArrayLength = 50,
+	MaxTxIdLength = 40,
+	ProfileWaitTimeoutSeconds = 20, -- GetInitialState aguarda o perfil no servidor até este limite
+	MinTxIdLength = 8,
+	-- Dedupe: chave = Remote.Name .. ":" .. TxId, com hash do payload validado. Mesmo TxId com
+	-- payload diferente => erro "Duplicate". Cache só da sessão: handlers de economia continuam
+	-- obrigatoriamente idempotentes por estado + mutex (o cache não garante correção sozinho).
+	-- Token Bucket padrão (sobrescrito por Remote em NetworkSchema).
+	DefaultBucketCapacity = 10,
+	DefaultBucketRefillPerSecond = 5,
+	RecentTxIdsPerPlayer = 64,
+}
+
+-- =====================================================================
+-- Template do ProfileData
+-- =====================================================================
+
+-- Retorna um template novo (nunca compartilhar a mesma tabela entre perfis).
+function GameConstants.NewProfileTemplate(): Types.ProfileData
+	return {
+		SchemaVersion = GameConstants.Game.SchemaVersion,
+		UserId = 0,
+		Currencies = {
+			Gold = GameConstants.Currency.StartingGold,
+			BoundGems = GameConstants.Currency.StartingBoundGems,
+			PremiumGems = 0,
+			MarketShards = 0,
+		},
+		Account = {
+			Level = 1,
+			Xp = 0,
+			ActivePlaySeconds = 0,
+			HighestChapterCleared = 0,
+			HighestStageCleared = 0,
+			CreatedAt = 0,
+			LastLoginAt = 0,
+			LastLogoutAt = 0,
+			LoginSessions = 0,
+			LastStageId = "",
+		},
+		Inventory = {
+			Heroes = {},
+			Pets = {},
+			Gear = {},
+			Crests = {},
+			NextUid = 1,
+		},
+		Team = {
+			HeroUids = { "", "", "", "" },
+			PetUid = "",
+		},
+		Gacha = {
+			Pity = {},
+			TotalSummons = 0,
+			AutoSellRarities = {},
+		},
+		Badges = {
+			Awarded = {},
+			Pending = {},
+		},
+		Titles = {
+			Owned = {},
+			Equipped = "",
+		},
+		Quests = {
+			DailyPeriodId = 0,
+			WeeklyPeriodId = 0,
+			Daily = {},
+			Weekly = {},
+			Login = {
+				LastClaimDay = 0,
+				CycleDay = 1,
+				ConsecutiveDays = 0,
+				BestStreak = 0,
+			},
+		},
+		Index = {
+			Heroes = {},
+			Awakenings = {},
+			Pets = {},
+			ShinyPets = {},
+			ClaimedMilestones = {},
+		},
+		Offline = {
+			LastCollectedAt = 0,
+			GoldPerSecond = 0,
+			XpPerSecond = 0,
+		},
+		Monetization = {
+			ProcessedPurchaseIds = {},
+			OwnedGamepasses = {},
+			VipLastDailyClaimDay = 0,
+			ShopPurchases = {},
+			TotalRobuxSpent = 0,
+		},
+		Settings = {
+			BattleSpeed = 1,
+			AutoBattle = true,
+			AutoContinue = "Repeat",
+			SkipSummonAnimation = false,
+			MusicVolume = 0.6,
+			SfxVolume = 0.8,
+		},
+		Stats = {
+			BattlesWon = 0,
+			StoryStagesCleared = 0,
+			UltimatesUsed = 0,
+			InterruptsLanded = 0,
+			PetsHatched = 0,
+			ShinyPetsHatched = 0,
+			HeroesAwakened = 0,
+			GoldSpent = 0,
+			RaidsCleared = 0,
+			AbyssRaidsCleared = 0,
+			InfiniteBestWave = 0,
+			WorldBossParticipations = 0,
+			PvPWins = 0,
+		},
+		Cooldowns = {},
+		AntiFarm = {
+			Stages = {},
+		},
+		Codes = {
+			Redeemed = {},
+		},
+		Trust = {
+			TrustScore = 0,
+			RiskScore = 0,
+			Flags = {},
+			LastEvaluatedAt = 0,
+			ThrottledUntil = 0,
+		},
+		Mailbox = {
+			Items = {},
+			NextMailId = 1,
+		},
+		Guild = {
+			GuildId = "",
+			JoinedAt = 0,
+			WeeklyContribution = 0,
+			ContributionWeekId = 0,
+		},
+		Market = {
+			ActiveListingIds = {},
+			TotalSales = 0,
+			TotalPurchases = 0,
+			LastTradeAt = 0,
+		},
+	}
+end
+
+-- Congela recursivamente todas as tabelas de constantes (o template continua mutável).
+local function deepFreeze(value: any)
+	if type(value) == "table" and not table.isfrozen(value) then
+		for _, child in value do
+			deepFreeze(child)
+		end
+		table.freeze(value)
+	end
+end
+
+for _, section in GameConstants do
+	deepFreeze(section)
+end
+
+return table.freeze(GameConstants)

@@ -1,0 +1,14 @@
+# Wally
+Packages/
+ServerPackages/
+DevPackages/
+
+# Gerados pela toolchain
+sourcemap.json
+roblox.yml
+globalTypes.d.luau
+*.rbxl
+*.rbxlx
+*.rbxl.lock
+*.rbxlx.lock
+build/
