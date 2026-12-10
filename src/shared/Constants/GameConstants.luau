@@ -304,9 +304,15 @@ GameConstants.Currency = {
 	} :: { [CurrencyId]: CurrencyRule },
 	StartingGold = 500,
 	StartingBoundGems = 300,
-	-- Onboarding: a 1ª vitória (badge "Primeira Vitória") entrega +150 BoundGems, completando
-	-- 450 = o primeiro Summon 10x nos primeiros minutos.
+	-- Onboarding: com os heróis iniciais, as 300 gemas ficam intactas até a 1ª vitória, que rende
+	-- +20 (first clear do 1_1) +150 (badge "Primeira Vitória") = 470, o bastante para o Summon 10x (450).
 	FirstVictoryBoundGems = 150,
+}
+
+-- Heróis iniciais (Gate 2, decisão 1A): concedidos uma única vez, Soulbound e já equipados nesta
+-- ordem de slot. Um Tank, um DPS e um Support Comuns.
+GameConstants.Onboarding = {
+	StarterHeroIds = { "brine_guardian", "cinder_apprentice", "gear_sprout" },
 }
 
 GameConstants.Economy = {

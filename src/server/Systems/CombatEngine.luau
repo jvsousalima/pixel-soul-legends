@@ -1,0 +1,1254 @@
+--!strict
+--[[
+	CombatEngine.luau — Simulador de combate determinístico, fixed tick, server-authoritative (Agente 3A).
+
+	Regras de projeto:
+	- UM único loop central a GameConstants.Combat.TickSeconds (5 Hz) para TODAS as batalhas. A velocidade
+	  2x/3x executa 2/3 passos de simulação por tick (nunca aumenta a frequência).
+	- Replicação só por deltas: a cada tick, um CombatTickPacket com os eventos do tick (máx.
+	  MaxEventsPerPacket; o excedente vai no pacote seguinte). Nunca a tabela de combate inteira.
+	- `Random.new(seed)` por batalha: mesma seed + mesmos pedidos de Ultimate = mesmo resultado.
+	- Quem decide recompensa é o ModeManagerService: o engine só simula e avisa o término
+	  (BattleFinished). O ModeManager então chama FinalizeBattle(battleId, reward, stars?), que envia o
+	  evento BattleEnd (com a recompensa) e remove a batalha. Sem Finalize em ENDED_GRACE_SECONDS, o
+	  engine finaliza sozinho com recompensa vazia (nunca vaza batalha).
+
+	Semântica dos efeitos (ver CombatMath.Tuning):
+	- Burn: Magnitude * ATK do aplicador a cada StatusIntervalTicks. Poison: Magnitude * MaxHp do alvo
+	  (x BossPoisonFactor em chefes). Regen: cura Magnitude * ATK do aplicador. Shield: absorve
+	  Magnitude * ATK * ShieldAttackScale. AttackUp/Down, DefenseUp/Down, SpeedUp: +-Magnitude.
+	- Stun/Freeze: não age. Silence: não usa Ultimate. Controle contra chefe dura metade.
+	- Passivas dos heróis viram status permanentes no início da batalha.
+	- Interrupt: Ultimate MANUAL (RequestUltimate) com CanInterrupt, lançada com um chefe carregando o
+	  Telegraph, cancela o ataque, atordoa o chefe e dá +InterruptDamageBonus de dano naquela Ultimate.
+]]
+
+local Players = game:GetService("Players")
+
+local Types = require("@game/ReplicatedStorage/Shared/Types")
+local GameConstants = require("@game/ReplicatedStorage/Shared/Constants/GameConstants")
+local CombatMath = require("@game/ReplicatedStorage/Shared/Modules/CombatMath")
+local Signal = require("@game/ReplicatedStorage/Shared/Modules/Signal")
+local ServiceTypes = require("../ServiceTypes")
+local NetworkService = require("../Core/NetworkService") :: ServiceTypes.NetworkServiceApi
+local DataService = require("../Core/DataService") :: ServiceTypes.DataServiceApi
+local MonetizationService = require("../Core/MonetizationService") :: ServiceTypes.MonetizationServiceApi
+
+type CombatantSetup = CombatMath.CombatantSetup
+type CombatEvent = Types.CombatEvent
+type StatusEffectId = Types.StatusEffectId
+type SkillDef = Types.SkillDef
+type StatusApplication = Types.StatusApplication
+type TargetRule = Types.TargetRule
+
+export type BattleParams = {
+	StageId: string,
+	ArenaThemeId: string,
+	-- Heróis (Slot 1..4) e, opcionalmente, o pet (Slot 5, Kind "Pet").
+	Allies: { CombatantSetup },
+	-- Um array de combatentes por onda (até MaxEnemiesPerWave cada). Os slots são atribuídos aqui.
+	Waves: { { CombatantSetup } },
+	Speed: number,
+	AutoBattle: boolean,
+	-- Treino: sem derrota por tempo e HP dos inimigos restaurado a cada DummyResetTicks (0 = nunca).
+	IsEndless: boolean,
+	DummyResetTicks: number,
+	Seed: number?,
+}
+
+export type BattleSummary = {
+	BattleId: string,
+	Player: Player,
+	StageId: string,
+	Victory: boolean,
+	Stars: number,
+	UltimatesUsed: number,
+	InterruptsLanded: number,
+	DurationTicks: number,
+	WavesCleared: number,
+	Reason: string, -- "Victory" | "Defeat" | "Timeout"
+}
+
+export type UltimateRequestResult = "Queued" | "NoBattle" | "InvalidSlot" | "NoEnergy" | "Blocked" | "Duplicate"
+
+type Status = {
+	Effect: StatusEffectId,
+	TicksLeft: number,
+	Magnitude: number,
+	SourceAttack: number,
+	Pool: number, -- só Shield
+	Elapsed: number,
+}
+
+type Unit = {
+	Slot: number,
+	IsAlly: boolean,
+	Targetable: boolean,
+	Setup: CombatantSetup,
+	Hp: number,
+	MaxHp: number,
+	Energy: number,
+	Alive: boolean,
+	Meter: number,
+	Cooldown: number,
+	ChargeLeft: number, -- ticks REAIS do loop central (não passos de simulação) até o Telegraph disparar
+	EnergyDirty: boolean,
+	Statuses: { [StatusEffectId]: Status },
+}
+
+type Battle = {
+	Id: string,
+	Player: Player,
+	Params: BattleParams,
+	Units: { [number]: Unit },
+	Heroes: { Unit },
+	Enemies: { Unit },
+	Pet: Unit?,
+	Rng: Random,
+	Tick: number,
+	StartDelay: number,
+	Wave: number,
+	TotalWaves: number,
+	WaveTransition: number,
+	Speed: number,
+	Auto: boolean,
+	SeenSettingSpeed: number,
+	SeenSettingAuto: boolean,
+	-- true no 1º passo de cada tick real: a carga de Telegraph decrementa só uma vez por tick.
+	ChargeTickPending: boolean,
+	Events: { CombatEvent },
+	EventsSent: number,
+	ManualQueue: { number },
+	UltimatesUsed: number,
+	InterruptsLanded: number,
+	HeroDeaths: number,
+	State: "Running" | "Ended",
+	Victory: boolean,
+	Reason: string,
+	EndedClock: number,
+	StartPacket: Types.BattleStartPacket,
+}
+
+-- Passos entre uma onda limpa e a próxima (1 s em 1x).
+local WAVE_TRANSITION_STEPS = 5
+-- Passos de atordoamento num chefe interrompido (antes da redução de controle de chefe).
+local INTERRUPT_STUN_STEPS = 16
+-- Passos de espera (em segundos reais) para o ModeManager finalizar uma batalha encerrada.
+local ENDED_GRACE_SECONDS = 10
+-- Passos iniciais sem simulação: dá tempo de o BattleStart chegar ao cliente antes do primeiro evento.
+local START_DELAY_STEPS = 4
+-- Pacotes extras por tick quando há muito atraso de eventos (teto de banda).
+local MAX_PACKETS_PER_TICK = 3
+local BACKLOG_EXTRA_PACKET_THRESHOLD = GameConstants.Combat.MaxEventsPerPacket * 2
+
+local HERO_SLOTS = GameConstants.Team.HeroSlots
+local PET_SLOT = GameConstants.Team.PetSlotIndex
+local FIRST_ENEMY_SLOT = GameConstants.Team.FirstEnemySlot
+local COMBAT = GameConstants.Combat
+
+local STUN: StatusEffectId = "Stun"
+local FREEZE: StatusEffectId = "Freeze"
+local SILENCE: StatusEffectId = "Silence"
+local SHIELD: StatusEffectId = "Shield"
+
+local STATUS_ORDER: { StatusEffectId } = {
+	"Burn",
+	"Poison",
+	"Freeze",
+	"Stun",
+	"Silence",
+	"Shield",
+	"Regen",
+	"AttackUp",
+	"AttackDown",
+	"DefenseUp",
+	"DefenseDown",
+	"SpeedUp",
+}
+
+local ENEMY_RULES: { [TargetRule]: boolean } = {
+	FrontEnemy = true,
+	LowestHpEnemy = true,
+	RandomEnemy = true,
+	AllEnemies = true,
+}
+
+local CONTROL_EFFECTS: { [StatusEffectId]: boolean } = {
+	Stun = true,
+	Freeze = true,
+	Silence = true,
+}
+
+local battles: { [string]: Battle } = {}
+local battleOfPlayer: { [Player]: Battle } = {}
+local activeCount = 0
+local battleCounter = 0
+local loopRunning = false
+local started = false
+
+local CombatEngine = {}
+
+CombatEngine.BattleFinished = Signal.new() :: Signal.Signal<BattleSummary>
+-- Disparado quando uma batalha some por Stop/erro/saída do jogador (reason). Não dispara no Finalize normal.
+CombatEngine.BattleStopped = Signal.new() :: Signal.Signal<Player, string, string>
+
+-- =====================================================================
+-- Utilidades
+-- =====================================================================
+
+local function clamp(value: number, min: number, max: number): number
+	if value < min then
+		return min
+	end
+	if value > max then
+		return max
+	end
+	return value
+end
+
+local function emit(battle: Battle, event: CombatEvent)
+	table.insert(battle.Events, event)
+end
+
+local function snapshot(unit: Unit): Types.CombatantSnapshot
+	local setup = unit.Setup
+	return {
+		Slot = unit.Slot,
+		DefId = setup.DefId,
+		Element = setup.Element,
+		Rarity = setup.Rarity,
+		Role = setup.Role,
+		IsBoss = setup.IsBoss,
+		IsAwakened = setup.IsAwakened,
+		IsShiny = setup.IsShiny,
+		Level = setup.Level,
+		Hp = math.ceil(unit.Hp),
+		MaxHp = math.ceil(unit.MaxHp),
+		Energy = unit.Energy,
+		MaxEnergy = COMBAT.MaxEnergy,
+	}
+end
+
+local function newUnit(setup: CombatantSetup, slot: number, isAlly: boolean, targetable: boolean): Unit
+	local unit: Unit = {
+		Slot = slot,
+		IsAlly = isAlly,
+		Targetable = targetable,
+		Setup = setup,
+		Hp = setup.Stats.MaxHp,
+		MaxHp = setup.Stats.MaxHp,
+		Energy = 0,
+		Alive = true,
+		Meter = 0,
+		Cooldown = 0,
+		ChargeLeft = 0,
+		EnergyDirty = false,
+		Statuses = {},
+	}
+	local telegraph = setup.Telegraph
+	if telegraph ~= nil then
+		unit.Cooldown = telegraph.CooldownTicks // 2
+	end
+	if setup.Kind == "Pet" then
+		unit.Cooldown = setup.Basic.CooldownTicks // 2
+	end
+	return unit
+end
+
+local function statMultiplier(unit: Unit, up: StatusEffectId, down: StatusEffectId?): number
+	local multiplier = 1
+	local upStatus = unit.Statuses[up]
+	if upStatus ~= nil then
+		multiplier += upStatus.Magnitude
+	end
+	if down ~= nil then
+		local downStatus = unit.Statuses[down]
+		if downStatus ~= nil then
+			multiplier -= downStatus.Magnitude
+		end
+	end
+	return math.max(0.1, multiplier)
+end
+
+local function effectiveAttack(unit: Unit): number
+	return unit.Setup.Stats.Attack * statMultiplier(unit, "AttackUp", "AttackDown")
+end
+
+local function effectiveDefense(unit: Unit): number
+	return unit.Setup.Stats.Defense * statMultiplier(unit, "DefenseUp", "DefenseDown")
+end
+
+local function effectiveSpeed(unit: Unit): number
+	return unit.Setup.Stats.Speed * statMultiplier(unit, "SpeedUp", nil)
+end
+
+local function canAct(unit: Unit): boolean
+	return unit.Alive and unit.Statuses[STUN] == nil and unit.Statuses[FREEZE] == nil
+end
+
+local function gainEnergy(unit: Unit, amount: number)
+	if not unit.Alive or unit.Setup.Kind == "Pet" then
+		return
+	end
+	local newEnergy = math.min(COMBAT.MaxEnergy, unit.Energy + amount)
+	if newEnergy ~= unit.Energy then
+		unit.Energy = newEnergy
+		unit.EnergyDirty = true
+	end
+end
+
+local function livingOf(list: { Unit }): { Unit }
+	local result: { Unit } = {}
+	for _, unit in list do
+		if unit.Alive and unit.Targetable then
+			table.insert(result, unit)
+		end
+	end
+	return result
+end
+
+-- =====================================================================
+-- Alvos
+-- =====================================================================
+
+local function resolveTargets(battle: Battle, actor: Unit, rule: TargetRule): { Unit }
+	if rule == "Self" then
+		return { actor }
+	end
+	local foes = livingOf(if actor.IsAlly then battle.Enemies else battle.Heroes)
+	local friends = livingOf(if actor.IsAlly then battle.Heroes else battle.Enemies)
+	if rule == "FrontEnemy" then
+		local first = foes[1]
+		return if first ~= nil then { first } else {}
+	elseif rule == "AllEnemies" then
+		return foes
+	elseif rule == "RandomEnemy" then
+		if #foes == 0 then
+			return {}
+		end
+		return { foes[battle.Rng:NextInteger(1, #foes)] }
+	elseif rule == "LowestHpEnemy" then
+		local best: Unit? = nil
+		for _, unit in foes do
+			if best == nil or unit.Hp < best.Hp then
+				best = unit
+			end
+		end
+		return if best ~= nil then { best } else {}
+	elseif rule == "AllAllies" then
+		return friends
+	else -- LowestHpAlly
+		local best: Unit? = nil
+		for _, unit in friends do
+			if best == nil or unit.Hp / unit.MaxHp < best.Hp / best.MaxHp then
+				best = unit
+			end
+		end
+		return if best ~= nil then { best } else {}
+	end
+end
+
+local function slotsOf(units: { Unit }): { number }
+	local slots: { number } = {}
+	for _, unit in units do
+		table.insert(slots, unit.Slot)
+	end
+	return slots
+end
+
+-- =====================================================================
+-- Dano, cura e status
+-- =====================================================================
+
+local function killUnit(battle: Battle, unit: Unit)
+	if not unit.Alive then
+		return
+	end
+	unit.Alive = false
+	unit.Hp = 0
+	unit.ChargeLeft = 0
+	unit.Statuses = {}
+	if unit.IsAlly and unit.Setup.Kind == "Hero" then
+		battle.HeroDeaths += 1
+	end
+	emit(battle, { Kind = "Death", Slot = unit.Slot })
+end
+
+-- Aplica dano já calculado (escudo primeiro). Retorna o dano que de fato atingiu o HP.
+local function inflict(battle: Battle, target: Unit, amount: number): number
+	local remaining = amount
+	local shield = target.Statuses[SHIELD]
+	if shield ~= nil then
+		local absorbed = math.min(shield.Pool, remaining)
+		shield.Pool -= absorbed
+		remaining -= absorbed
+		if shield.Pool <= 0 then
+			target.Statuses[SHIELD] = nil
+			emit(battle, { Kind = "StatusExpired", Target = target.Slot, Effect = "Shield" })
+		end
+	end
+	if remaining > 0 then
+		target.Hp -= remaining
+		if target.Hp <= 0 then
+			killUnit(battle, target)
+		end
+	end
+	return remaining
+end
+
+local function dealDamage(battle: Battle, source: Unit, target: Unit, power: number, bonus: number)
+	local effectiveness = CombatMath.ElementMultiplier(source.Setup.Element, target.Setup.Element)
+	local isCrit = CombatMath.RollCrit(battle.Rng, source.Setup.Stats.CritChance)
+	local damage = CombatMath.ComputeDamage(
+		effectiveAttack(source),
+		power,
+		effectiveDefense(target),
+		effectiveness,
+		isCrit,
+		source.Setup.Stats.CritDamage,
+		bonus
+	)
+	local dealt = inflict(battle, target, damage)
+	emit(battle, {
+		Kind = "Attack",
+		Source = source.Slot,
+		Target = target.Slot,
+		Damage = dealt,
+		IsCrit = isCrit,
+		Effectiveness = effectiveness,
+	})
+	if target.Alive then
+		gainEnergy(target, COMBAT.EnergyOnHitTaken)
+	end
+end
+
+local function healUnit(battle: Battle, source: Unit, target: Unit, multiplier: number)
+	if not target.Alive then
+		return
+	end
+	local amount = math.floor(multiplier * effectiveAttack(source))
+	local healed = math.min(amount, math.floor(target.MaxHp - target.Hp))
+	if healed > 0 then
+		target.Hp += healed
+		emit(battle, { Kind = "Heal", Source = source.Slot, Target = target.Slot, Amount = healed })
+	end
+end
+
+local function applyStatus(
+	battle: Battle,
+	source: Unit,
+	target: Unit,
+	effect: StatusApplication,
+	forcedDuration: number?
+)
+	if not target.Alive then
+		return
+	end
+	local duration = forcedDuration or effect.DurationTicks
+	if CONTROL_EFFECTS[effect.Effect] and target.Setup.IsBoss then
+		duration = math.max(1, math.floor(duration * CombatMath.Tuning.BossControlDurationFactor))
+	end
+	duration = math.max(1, duration)
+	local pool = 0
+	if effect.Effect == "Shield" then
+		pool = effect.Magnitude * effectiveAttack(source) * CombatMath.Tuning.ShieldAttackScale
+	end
+	local existing = target.Statuses[effect.Effect]
+	if existing ~= nil then
+		existing.TicksLeft = math.max(existing.TicksLeft, duration)
+		if effect.Magnitude >= existing.Magnitude then
+			existing.Magnitude = effect.Magnitude
+			existing.SourceAttack = effectiveAttack(source)
+		end
+		existing.Pool = math.max(existing.Pool, pool)
+	else
+		target.Statuses[effect.Effect] = {
+			Effect = effect.Effect,
+			TicksLeft = duration,
+			Magnitude = effect.Magnitude,
+			SourceAttack = effectiveAttack(source),
+			Pool = pool,
+			Elapsed = 0,
+		}
+	end
+	emit(battle, { Kind = "StatusApplied", Target = target.Slot, Effect = effect.Effect, DurationTicks = duration })
+end
+
+-- Executa uma habilidade. `bonus` multiplica o dano (Interrupt).
+local function useSkill(battle: Battle, actor: Unit, skill: SkillDef, bonus: number): { Unit }
+	local targets = resolveTargets(battle, actor, skill.Target)
+	if #targets == 0 then
+		return targets
+	end
+	local hostile = ENEMY_RULES[skill.Target] == true
+	if hostile and skill.PowerMultiplier > 0 then
+		for _, target in targets do
+			if target.Alive then
+				dealDamage(battle, actor, target, skill.PowerMultiplier, bonus)
+			end
+		end
+	end
+	if skill.HealMultiplier > 0 then
+		if hostile then
+			healUnit(battle, actor, actor, skill.HealMultiplier)
+		else
+			for _, target in targets do
+				healUnit(battle, actor, target, skill.HealMultiplier)
+			end
+		end
+	end
+	for _, effect in skill.Effects do
+		for _, target in targets do
+			if target.Alive and (effect.Chance >= 1 or battle.Rng:NextNumber() < effect.Chance) then
+				applyStatus(battle, actor, target, effect, nil)
+			end
+		end
+	end
+	return targets
+end
+
+-- =====================================================================
+-- Ultimates, Telegraph e Interrupt
+-- =====================================================================
+
+local function castUltimate(battle: Battle, unit: Unit, skill: SkillDef, manual: boolean)
+	unit.Energy = 0
+	unit.EnergyDirty = true
+	local preview = resolveTargets(battle, unit, skill.Target)
+	if unit.IsAlly then
+		battle.UltimatesUsed += 1
+	end
+	emit(battle, { Kind = "Ultimate", Source = unit.Slot, SkillId = skill.Id, Targets = slotsOf(preview) })
+
+	local bonus = 1
+	if manual and unit.IsAlly and skill.CanInterrupt and ENEMY_RULES[skill.Target] == true then
+		for _, enemy in battle.Enemies do
+			if enemy.Alive and enemy.ChargeLeft > 0 then
+				enemy.ChargeLeft = 0
+				local telegraph = enemy.Setup.Telegraph
+				if telegraph ~= nil then
+					enemy.Cooldown = telegraph.CooldownTicks
+				end
+				battle.InterruptsLanded += 1
+				bonus = 1 + COMBAT.InterruptDamageBonus
+				emit(battle, { Kind = "Interrupted", Source = enemy.Slot, By = unit.Slot })
+				applyStatus(
+					battle,
+					unit,
+					enemy,
+					{ Effect = "Stun", Chance = 1, DurationTicks = INTERRUPT_STUN_STEPS, Magnitude = 0 },
+					INTERRUPT_STUN_STEPS
+				)
+			end
+		end
+	end
+	useSkill(battle, unit, skill, bonus)
+end
+
+local function beginTelegraph(battle: Battle, unit: Unit, skill: SkillDef)
+	-- Janela em TEMPO REAL: ChargeLeft conta ticks do loop central (1 decremento por tick, em qualquer
+	-- velocidade). WindowTicks do evento Telegraph também são ticks reais: o cliente multiplica por
+	-- GameConstants.Combat.TickSeconds para obter segundos (2 s por padrão).
+	unit.ChargeLeft = COMBAT.DefaultTelegraphWindowTicks
+	emit(battle, { Kind = "Telegraph", Source = unit.Slot, SkillId = skill.Id, WindowTicks = unit.ChargeLeft })
+end
+
+local function unleashTelegraph(battle: Battle, unit: Unit, skill: SkillDef)
+	local preview = resolveTargets(battle, unit, skill.Target)
+	emit(battle, { Kind = "Ultimate", Source = unit.Slot, SkillId = skill.Id, Targets = slotsOf(preview) })
+	useSkill(battle, unit, skill, 1)
+	unit.Cooldown = skill.CooldownTicks
+end
+
+-- =====================================================================
+-- Fim de batalha e ondas
+-- =====================================================================
+
+local function anyAlive(list: { Unit }): boolean
+	for _, unit in list do
+		if unit.Alive then
+			return true
+		end
+	end
+	return false
+end
+
+local function starsFor(deaths: number): number
+	if deaths == 0 then
+		return 3
+	elseif deaths <= 1 then
+		return 2
+	end
+	return 1
+end
+
+local function endBattle(battle: Battle, victory: boolean, reason: string)
+	if battle.State ~= "Running" then
+		return
+	end
+	battle.State = "Ended"
+	battle.Victory = victory
+	battle.Reason = reason
+	battle.EndedClock = os.clock()
+	local summary: BattleSummary = {
+		BattleId = battle.Id,
+		Player = battle.Player,
+		StageId = battle.Params.StageId,
+		Victory = victory,
+		Stars = if victory then starsFor(battle.HeroDeaths) else 0,
+		UltimatesUsed = battle.UltimatesUsed,
+		InterruptsLanded = battle.InterruptsLanded,
+		DurationTicks = battle.Tick,
+		WavesCleared = if victory then battle.TotalWaves else math.max(0, battle.Wave - 1),
+		Reason = reason,
+	}
+	CombatEngine.BattleFinished:Fire(summary)
+end
+
+local function spawnWave(battle: Battle, waveIndex: number)
+	for slot = FIRST_ENEMY_SLOT, FIRST_ENEMY_SLOT + COMBAT.MaxEnemiesPerWave - 1 do
+		battle.Units[slot] = nil
+	end
+	local enemies: { Unit } = {}
+	local setups = battle.Params.Waves[waveIndex]
+	for index, setup in setups do
+		if index > COMBAT.MaxEnemiesPerWave then
+			break
+		end
+		local unit = newUnit(setup, FIRST_ENEMY_SLOT + index - 1, false, true)
+		battle.Units[unit.Slot] = unit
+		table.insert(enemies, unit)
+	end
+	battle.Enemies = enemies
+	battle.Wave = waveIndex
+end
+
+-- Retorna true se a batalha terminou ou uma transição de onda começou (o passo deve parar).
+local function checkEnd(battle: Battle): boolean
+	if battle.State ~= "Running" then
+		return true
+	end
+	if not anyAlive(battle.Heroes) then
+		endBattle(battle, false, "Defeat")
+		return true
+	end
+	if battle.WaveTransition > 0 then
+		return true
+	end
+	if not battle.Params.IsEndless and not anyAlive(battle.Enemies) then
+		if battle.Wave < battle.TotalWaves then
+			battle.WaveTransition = WAVE_TRANSITION_STEPS
+		else
+			endBattle(battle, true, "Victory")
+		end
+		return true
+	end
+	return false
+end
+
+-- =====================================================================
+-- Passo de simulação
+-- =====================================================================
+
+local function tickStatuses(battle: Battle, units: { Unit })
+	for _, unit in units do
+		if not unit.Alive then
+			continue
+		end
+		local expired: { StatusEffectId } = {}
+		-- Ordem fixa dos status: mesma seed => mesma sequência de eventos.
+		for _, effectId: StatusEffectId in STATUS_ORDER do
+			local status = unit.Statuses[effectId]
+			if status == nil then
+				continue
+			end
+			status.Elapsed += 1
+			if status.Elapsed % CombatMath.Tuning.StatusIntervalTicks == 0 then
+				if effectId == "Burn" then
+					local amount = math.max(1, math.floor(status.Magnitude * status.SourceAttack))
+					emit(battle, { Kind = "StatusTick", Target = unit.Slot, Effect = effectId, Amount = amount })
+					inflict(battle, unit, amount)
+				elseif effectId == "Poison" then
+					local factor = if unit.Setup.IsBoss then CombatMath.Tuning.BossPoisonFactor else 1
+					local amount = math.max(1, math.floor(status.Magnitude * unit.MaxHp * factor))
+					emit(battle, { Kind = "StatusTick", Target = unit.Slot, Effect = effectId, Amount = amount })
+					inflict(battle, unit, amount)
+				elseif effectId == "Regen" then
+					local amount = math.max(1, math.floor(status.Magnitude * status.SourceAttack))
+					local healed = math.min(amount, math.floor(unit.MaxHp - unit.Hp))
+					if healed > 0 then
+						unit.Hp += healed
+						emit(battle, { Kind = "StatusTick", Target = unit.Slot, Effect = effectId, Amount = healed })
+					end
+				end
+				if not unit.Alive then
+					break
+				end
+			end
+			status.TicksLeft -= 1
+			if status.TicksLeft <= 0 then
+				table.insert(expired, effectId)
+			end
+		end
+		if unit.Alive then
+			for _, effectId: StatusEffectId in expired do
+				unit.Statuses[effectId] = nil
+				emit(battle, { Kind = "StatusExpired", Target = unit.Slot, Effect = effectId })
+			end
+		end
+	end
+end
+
+local function actUnit(battle: Battle, unit: Unit)
+	local setup = unit.Setup
+	local ultimate = setup.Ultimate
+	local silenced = unit.Statuses[SILENCE] ~= nil
+	if setup.Kind == "Hero" then
+		if battle.Auto and ultimate ~= nil and unit.Energy >= ultimate.EnergyCost and not silenced then
+			castUltimate(battle, unit, ultimate, false)
+			return
+		end
+	else
+		local telegraph = setup.Telegraph
+		if telegraph ~= nil and unit.Cooldown <= 0 then
+			beginTelegraph(battle, unit, telegraph)
+			return
+		end
+		if ultimate ~= nil and unit.Energy >= ultimate.EnergyCost and not silenced then
+			castUltimate(battle, unit, ultimate, false)
+			return
+		end
+	end
+	useSkill(battle, unit, setup.Basic, 1)
+	gainEnergy(unit, COMBAT.EnergyPerBasic)
+end
+
+local function processManualQueue(battle: Battle)
+	local queue = battle.ManualQueue
+	if #queue == 0 then
+		return
+	end
+	battle.ManualQueue = {}
+	for _, slot in queue do
+		local unit = battle.Units[slot]
+		local ultimate = if unit ~= nil then unit.Setup.Ultimate else nil
+		if
+			unit ~= nil
+			and ultimate ~= nil
+			and unit.Alive
+			and unit.Energy >= ultimate.EnergyCost
+			and canAct(unit)
+			and unit.Statuses[SILENCE] == nil
+		then
+			castUltimate(battle, unit, ultimate, true)
+			if checkEnd(battle) then
+				return
+			end
+		end
+	end
+end
+
+local function applyPassives(battle: Battle)
+	for _, unit in battle.Heroes do
+		local passive = unit.Setup.Passive
+		if passive ~= nil then
+			local targets = resolveTargets(battle, unit, passive.Target)
+			for _, effect in passive.Effects do
+				for _, target in targets do
+					applyStatus(battle, unit, target, effect, COMBAT.MaxTicksPerBattle)
+				end
+			end
+		end
+	end
+end
+
+local function runStepPhases(battle: Battle)
+	if battle.WaveTransition > 0 then
+		battle.WaveTransition -= 1
+		if battle.WaveTransition == 0 then
+			spawnWave(battle, battle.Wave + 1)
+			local snapshots: { Types.CombatantSnapshot } = {}
+			for _, enemy in battle.Enemies do
+				table.insert(snapshots, snapshot(enemy))
+			end
+			emit(battle, {
+				Kind = "WaveStart",
+				Wave = battle.Wave,
+				TotalWaves = battle.TotalWaves,
+				Enemies = snapshots,
+			})
+		end
+		return
+	end
+
+	processManualQueue(battle)
+	if battle.State ~= "Running" then
+		return
+	end
+
+	tickStatuses(battle, battle.Heroes)
+	tickStatuses(battle, battle.Enemies)
+	if checkEnd(battle) then
+		return
+	end
+
+	-- Cooldowns, cargas de Telegraph e habilidade do pet.
+	for _, enemy in battle.Enemies do
+		if enemy.Alive then
+			if enemy.Cooldown > 0 then
+				enemy.Cooldown -= 1
+			end
+			-- Decisão de design: um stun/freeze comum NÃO cancela a carga; só o Interrupt (Ultimate manual
+			-- com CanInterrupt, ver castUltimate) cancela o Telegraph.
+			if enemy.ChargeLeft > 0 and battle.ChargeTickPending then
+				enemy.ChargeLeft -= 1
+				if enemy.ChargeLeft == 0 and enemy.Setup.Telegraph ~= nil then
+					unleashTelegraph(battle, enemy, enemy.Setup.Telegraph)
+				end
+			end
+		end
+	end
+	if checkEnd(battle) then
+		return
+	end
+	local pet = battle.Pet
+	if pet ~= nil then
+		pet.Cooldown -= 1
+		if pet.Cooldown <= 0 and anyAlive(battle.Enemies) then
+			pet.Cooldown = pet.Setup.Basic.CooldownTicks
+			local skill = pet.Setup.Basic
+			local preview = resolveTargets(battle, pet, skill.Target)
+			if #preview > 0 then
+				emit(battle, { Kind = "Ultimate", Source = pet.Slot, SkillId = skill.Id, Targets = slotsOf(preview) })
+				useSkill(battle, pet, skill, 1)
+			end
+		end
+		if checkEnd(battle) then
+			return
+		end
+	end
+
+	-- Ações: heróis (por slot) e depois inimigos.
+	local tickSeconds = COMBAT.TickSeconds
+	local order: { Unit } = {}
+	for _, unit in battle.Heroes do
+		table.insert(order, unit)
+	end
+	for _, unit in battle.Enemies do
+		table.insert(order, unit)
+	end
+	for _, unit in order do
+		if unit.Alive and unit.ChargeLeft == 0 and canAct(unit) then
+			unit.Meter = math.min(2, unit.Meter + effectiveSpeed(unit) / 100 * tickSeconds)
+			if unit.Meter >= 1 then
+				unit.Meter -= 1
+				actUnit(battle, unit)
+				if checkEnd(battle) then
+					return
+				end
+			end
+		end
+	end
+
+	-- Treino: restaura o HP do boneco periodicamente.
+	local resetTicks = battle.Params.DummyResetTicks
+	if resetTicks > 0 and battle.Tick % resetTicks == 0 then
+		for _, enemy in battle.Enemies do
+			if enemy.Alive and enemy.Hp < enemy.MaxHp then
+				local healed = math.floor(enemy.MaxHp - enemy.Hp)
+				enemy.Hp = enemy.MaxHp
+				emit(battle, { Kind = "Heal", Source = enemy.Slot, Target = enemy.Slot, Amount = healed })
+			end
+		end
+	end
+	checkEnd(battle)
+end
+
+local function simulateStep(battle: Battle)
+	if battle.State ~= "Running" then
+		return
+	end
+	if battle.StartDelay > 0 then
+		battle.StartDelay -= 1
+		return
+	end
+	battle.Tick += 1
+	if not battle.Params.IsEndless and battle.Tick >= COMBAT.MaxTicksPerBattle then
+		endBattle(battle, false, "Timeout")
+		return
+	end
+	runStepPhases(battle)
+	-- Energia dos heróis: um evento por herói alterado no passo.
+	for _, unit in battle.Heroes do
+		if unit.EnergyDirty then
+			unit.EnergyDirty = false
+			emit(battle, { Kind = "Energy", Slot = unit.Slot, Energy = unit.Energy })
+		end
+	end
+end
+
+-- =====================================================================
+-- Replicação (deltas)
+-- =====================================================================
+
+local function sendPacket(battle: Battle): boolean
+	local pending = #battle.Events - battle.EventsSent
+	if pending <= 0 then
+		return false
+	end
+	local count = math.min(pending, COMBAT.MaxEventsPerPacket)
+	local slice: { CombatEvent } = table.create(count)
+	for index = 1, count do
+		slice[index] = battle.Events[battle.EventsSent + index]
+	end
+	battle.EventsSent += count
+	if battle.EventsSent >= #battle.Events then
+		battle.Events = {}
+		battle.EventsSent = 0
+	end
+	NetworkService.SendCombatTick(battle.Player, { BattleId = battle.Id, Tick = battle.Tick, Events = slice })
+	return true
+end
+
+local function flushAll(battle: Battle)
+	local more = true
+	while more do
+		more = sendPacket(battle)
+	end
+end
+
+local function removeBattle(battle: Battle)
+	if battles[battle.Id] == nil then
+		return
+	end
+	battles[battle.Id] = nil
+	if battleOfPlayer[battle.Player] == battle then
+		battleOfPlayer[battle.Player] = nil
+	end
+	activeCount -= 1
+end
+
+-- =====================================================================
+-- Loop central (único) a 5 Hz
+-- =====================================================================
+
+local function syncSettings(battle: Battle)
+	local profile = DataService.GetProfile(battle.Player)
+	if profile == nil then
+		return
+	end
+	local settings = profile.Settings
+	if settings.BattleSpeed ~= battle.SeenSettingSpeed then
+		battle.SeenSettingSpeed = settings.BattleSpeed
+		battle.Speed = clamp(math.floor(settings.BattleSpeed), 1, MonetizationService.GetMaxBattleSpeed(battle.Player))
+	end
+	if settings.AutoBattle ~= battle.SeenSettingAuto then
+		battle.SeenSettingAuto = settings.AutoBattle
+		battle.Auto = settings.AutoBattle
+	end
+end
+
+local function stopBattle(battle: Battle, reason: string, announce: boolean)
+	if battles[battle.Id] == nil then
+		return
+	end
+	battle.State = "Ended"
+	if announce then
+		emit(battle, { Kind = "BattleEnd", Victory = false, Reward = {}, Stars = 0 })
+	end
+	flushAll(battle)
+	removeBattle(battle)
+	CombatEngine.BattleStopped:Fire(battle.Player, battle.Id, reason)
+end
+
+-- Chamado pelo ModeManager depois de calcular a recompensa de uma batalha ENCERRADA: envia BattleEnd
+-- (com a recompensa) e remove a batalha. `stars` nil = valor calculado pelo engine.
+local function finalizeBattle(battleId: string, reward: Types.RewardBundle, stars: number?): boolean
+	local battle = battles[battleId]
+	if battle == nil or battle.State ~= "Ended" then
+		return false
+	end
+	local finalStars = stars or (if battle.Victory then starsFor(battle.HeroDeaths) else 0)
+	emit(battle, { Kind = "BattleEnd", Victory = battle.Victory, Reward = reward, Stars = finalStars })
+	flushAll(battle)
+	removeBattle(battle)
+	return true
+end
+
+local function processBattle(battle: Battle)
+	if battle.State == "Running" then
+		syncSettings(battle)
+		local steps = clamp(battle.Speed, 1, COMBAT.MaxStepsPerTick)
+		battle.ChargeTickPending = true
+		for _ = 1, steps do
+			simulateStep(battle)
+			battle.ChargeTickPending = false
+			if battle.State ~= "Running" then
+				break
+			end
+		end
+	elseif os.clock() - battle.EndedClock > ENDED_GRACE_SECONDS then
+		-- O ModeManager não finalizou (jogador saiu, erro): fecha com recompensa vazia.
+		finalizeBattle(battle.Id, {}, nil)
+		return
+	end
+	if battles[battle.Id] == nil then
+		return
+	end
+	local packets = 0
+	while packets < MAX_PACKETS_PER_TICK and sendPacket(battle) do
+		packets += 1
+		if #battle.Events - battle.EventsSent < BACKLOG_EXTRA_PACKET_THRESHOLD then
+			break
+		end
+	end
+end
+
+local function loop()
+	local nextTime = os.clock()
+	while activeCount > 0 do
+		nextTime += COMBAT.TickSeconds
+		local delaySeconds = nextTime - os.clock()
+		if delaySeconds < -1 then
+			nextTime = os.clock() -- servidor travou: ressincroniza sem tentar recuperar o atraso
+			delaySeconds = 0
+		end
+		task.wait(math.max(delaySeconds, 0))
+		local snapshotList: { Battle } = {}
+		for _, battle in battles do
+			table.insert(snapshotList, battle)
+		end
+		for _, battle in snapshotList do
+			if battles[battle.Id] ~= nil then
+				local ok, err = pcall(function(): string?
+					processBattle(battle)
+					return nil
+				end)
+				if not ok then
+					warn(string.format("[CombatEngine] erro na batalha %s: %s", battle.Id, tostring(err)))
+					stopBattle(battle, "Error", true)
+				end
+			end
+		end
+	end
+	loopRunning = false
+end
+
+local function ensureLoop()
+	if not loopRunning then
+		loopRunning = true
+		task.spawn(loop)
+	end
+end
+
+-- =====================================================================
+-- API pública
+-- =====================================================================
+
+local function buildStartPacket(battle: Battle): Types.BattleStartPacket
+	local allies: { Types.CombatantSnapshot } = {}
+	for _, unit in battle.Heroes do
+		table.insert(allies, snapshot(unit))
+	end
+	if battle.Pet ~= nil then
+		table.insert(allies, snapshot(battle.Pet))
+	end
+	local enemies: { Types.CombatantSnapshot } = {}
+	for _, unit in battle.Enemies do
+		table.insert(enemies, snapshot(unit))
+	end
+	return {
+		BattleId = battle.Id,
+		StageId = battle.Params.StageId,
+		ArenaThemeId = battle.Params.ArenaThemeId,
+		TickSeconds = COMBAT.TickSeconds,
+		Speed = battle.Speed,
+		Allies = allies,
+		Enemies = enemies,
+		Wave = battle.Wave,
+		TotalWaves = battle.TotalWaves,
+	}
+end
+
+function CombatEngine.Init() end
+
+function CombatEngine.Start()
+	if started then
+		return
+	end
+	started = true
+	Players.PlayerRemoving:Connect(function(player: Player)
+		local battle = battleOfPlayer[player]
+		if battle ~= nil then
+			stopBattle(battle, "PlayerLeft", false)
+		end
+	end)
+end
+
+-- Cria e registra uma batalha. Retorna (BattleId, nil) ou (nil, código de erro).
+function CombatEngine.CreateBattle(player: Player, params: BattleParams): (string?, Types.ErrorCode?)
+	CombatEngine.Start()
+	if battleOfPlayer[player] ~= nil then
+		return nil, "InvalidState"
+	end
+	if activeCount >= COMBAT.MaxConcurrentBattles then
+		return nil, "Busy"
+	end
+	if #params.Waves < 1 or #params.Waves > COMBAT.MaxWaves or #params.Allies < 1 then
+		return nil, "InvalidPayload"
+	end
+	for _, wave in params.Waves do
+		if #wave < 1 then
+			return nil, "InvalidPayload"
+		end
+	end
+
+	battleCounter += 1
+	local id = "b" .. tostring(battleCounter)
+	local seed = params.Seed or (battleCounter * 7919 + (os.time() % 100000) + (player.UserId % 1000))
+	local speed = clamp(math.floor(params.Speed), 1, MonetizationService.GetMaxBattleSpeed(player))
+	local profile = DataService.GetProfile(player)
+
+	local battle: Battle = {
+		Id = id,
+		Player = player,
+		Params = params,
+		Units = {},
+		Heroes = {},
+		Enemies = {},
+		Pet = nil,
+		Rng = Random.new(seed),
+		Tick = 0,
+		StartDelay = START_DELAY_STEPS,
+		Wave = 1,
+		TotalWaves = #params.Waves,
+		WaveTransition = 0,
+		Speed = speed,
+		Auto = params.AutoBattle,
+		SeenSettingSpeed = if profile ~= nil then profile.Settings.BattleSpeed else speed,
+		SeenSettingAuto = if profile ~= nil then profile.Settings.AutoBattle else params.AutoBattle,
+		ChargeTickPending = false,
+		Events = {},
+		EventsSent = 0,
+		ManualQueue = {},
+		UltimatesUsed = 0,
+		InterruptsLanded = 0,
+		HeroDeaths = 0,
+		State = "Running",
+		Victory = false,
+		Reason = "",
+		EndedClock = 0,
+		StartPacket = nil :: any,
+	}
+
+	for _, setup in params.Allies do
+		if setup.Kind == "Pet" then
+			local pet = newUnit(setup, PET_SLOT, true, false)
+			battle.Units[PET_SLOT] = pet
+			battle.Pet = pet
+		elseif setup.Slot >= 1 and setup.Slot <= HERO_SLOTS and battle.Units[setup.Slot] == nil then
+			local hero = newUnit(setup, setup.Slot, true, true)
+			battle.Units[setup.Slot] = hero
+			table.insert(battle.Heroes, hero)
+		end
+	end
+	table.sort(battle.Heroes, function(a: Unit, b: Unit)
+		return a.Slot < b.Slot
+	end)
+	if #battle.Heroes < 1 then
+		return nil, "InvalidPayload"
+	end
+
+	spawnWave(battle, 1)
+	applyPassives(battle)
+	battle.StartPacket = buildStartPacket(battle)
+
+	battles[id] = battle
+	battleOfPlayer[player] = battle
+	activeCount += 1
+	ensureLoop()
+	return id, nil
+end
+
+-- Pacote de abertura (BattleStart). Estável: não muda depois da criação.
+function CombatEngine.GetStartPacket(battleId: string): Types.BattleStartPacket?
+	local battle = battles[battleId]
+	if battle == nil then
+		return nil
+	end
+	return battle.StartPacket
+end
+
+function CombatEngine.GetBattleId(player: Player): string?
+	local battle = battleOfPlayer[player]
+	if battle == nil then
+		return nil
+	end
+	return battle.Id
+end
+
+-- Pedido manual de Ultimate (já autenticado como dono da batalha pelo chamador).
+function CombatEngine.RequestUltimate(battleId: string, slot: number): UltimateRequestResult
+	local battle = battles[battleId]
+	if battle == nil or battle.State ~= "Running" then
+		return "NoBattle"
+	end
+	if slot < 1 or slot > HERO_SLOTS or slot % 1 ~= 0 then
+		return "InvalidSlot"
+	end
+	local unit = battle.Units[slot]
+	if unit == nil or not unit.Alive then
+		return "InvalidSlot"
+	end
+	local ultimate = unit.Setup.Ultimate
+	if ultimate == nil or unit.Energy < ultimate.EnergyCost then
+		return "NoEnergy"
+	end
+	if not canAct(unit) or unit.Statuses[SILENCE] ~= nil then
+		return "Blocked"
+	end
+	if table.find(battle.ManualQueue, slot) ~= nil then
+		return "Duplicate"
+	end
+	table.insert(battle.ManualQueue, slot)
+	return "Queued"
+end
+
+-- Velocidade da batalha (limitada ao máximo permitido ao jogador). Retorna a velocidade efetiva.
+function CombatEngine.SetSpeed(battleId: string, speed: number): number?
+	local battle = battles[battleId]
+	if battle == nil then
+		return nil
+	end
+	battle.Speed = clamp(math.floor(speed), 1, MonetizationService.GetMaxBattleSpeed(battle.Player))
+	return battle.Speed
+end
+
+function CombatEngine.SetAuto(battleId: string, auto: boolean): boolean
+	local battle = battles[battleId]
+	if battle == nil then
+		return false
+	end
+	battle.Auto = auto
+	return true
+end
+
+-- Encerra uma batalha EM ANDAMENTO imediatamente (Retreat, shutdown). Não dispara BattleFinished.
+function CombatEngine.Stop(battleId: string, reason: string): boolean
+	local battle = battles[battleId]
+	-- Batalha já ENCERRADA aguarda o FinalizeBattle (recompensa): Stop não pode descartá-la.
+	if battle == nil or battle.State == "Ended" then
+		return false
+	end
+	stopBattle(battle, reason, reason ~= "PlayerLeft")
+	return true
+end
+
+CombatEngine.FinalizeBattle = finalizeBattle
+
+-- Quantidade de batalhas ativas (monitoramento/testes).
+function CombatEngine.GetActiveCount(): number
+	return activeCount
+end
+
+return CombatEngine

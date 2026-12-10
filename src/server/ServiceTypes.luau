@@ -23,6 +23,11 @@
 	5. Quem executa a ação atualiza ProfileData.Stats ANTES de disparar o GameEvent; quem escuta
 	   (Quest, Badge, Index) só lê. Assim nada é contado duas vezes.
 	6. Requires do servidor para shared usam "@game/ReplicatedStorage/Shared/...".
+	7. Listeners de GameEvents NÃO podem fazer yield antes de terminar de mutar o perfil: eventos
+	   disparam de dentro de handlers que seguram o mutex (Signal usa task.spawn, que roda
+	   síncrono até o primeiro yield). Trabalho com yield (BadgeService, HTTP) vai para filas.
+	8. Um handler que faça yield dentro do lock precisa rebuscar DataService.GetProfile(player)
+	   depois de cada yield e abortar se o perfil mudou ou foi liberado.
 ]]
 
 local Types = require("@game/ReplicatedStorage/Shared/Types")

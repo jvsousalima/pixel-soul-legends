@@ -400,6 +400,17 @@ export type DevProductDef = {
 	PriceRobux: number,
 	PremiumGems: number, -- quantidade concedida (0 se não for pacote de gemas)
 	DirectReward: RewardBundle?, -- itens diretos, nunca aleatórios
+	MaxPurchases: number, -- por conta; 0 = ilimitado (contado em Monetization.ShopPurchases[Key])
+	-- Recibo além de MaxPurchases: o jogador pagou Robux, então recebe estas PremiumGems (valor
+	-- equivalente ao preço) no lugar da oferta. Obrigatório (> 0) quando MaxPurchases > 0.
+	OverLimitPremiumGems: number,
+}
+
+-- O que um recibo deve entregar, dado quantas vezes o produto já foi comprado na conta.
+export type DevProductGrant = {
+	PremiumGems: number,
+	DirectReward: RewardBundle?,
+	IsOverLimit: boolean,
 }
 
 export type ShopItemDef = {
@@ -580,7 +591,7 @@ export type MonetizationData = {
 	ProcessedPurchaseIds: { [string]: number },
 	OwnedGamepasses: { [string]: boolean }, -- cache; a fonte da verdade é o MarketplaceService
 	VipLastDailyClaimDay: number,
-	ShopPurchases: { [string]: number }, -- ShopItemId -> quantidade comprada
+	ShopPurchases: { [string]: number }, -- ShopItemId ou DevProduct Key -> quantidade comprada
 	TotalRobuxSpent: number,
 }
 
