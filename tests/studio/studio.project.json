@@ -1,0 +1,25 @@
+{
+	"name": "pixel-soul-legends-live-test",
+	"globIgnorePaths": ["**/.gitkeep", "**/*.spec.luau"],
+	"tree": {
+		"$className": "DataModel",
+		"ReplicatedStorage": {
+			"$className": "ReplicatedStorage",
+			"Shared": { "$path": "../../src/shared" }
+		},
+		"ServerScriptService": {
+			"$className": "ServerScriptService",
+			"Server": { "$path": "../../src/server" },
+			"ServerPackages": { "$path": "../../ServerPackages" },
+			"LiveTestServer": { "$path": "live_test.server.luau" }
+		},
+		"StarterPlayer": {
+			"$className": "StarterPlayer",
+			"StarterPlayerScripts": {
+				"$className": "StarterPlayerScripts",
+				"Client": { "$path": "../../src/client" },
+				"LiveTestClient": { "$path": "live_test.client.luau" }
+			}
+		}
+	}
+}
