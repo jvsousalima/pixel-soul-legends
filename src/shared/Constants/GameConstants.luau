@@ -198,6 +198,17 @@ GameConstants.Combat = {
 	ResultScreenSeconds = 3,
 }
 
+-- Fase 3.5: Ultimates Combinadas (Duo). [BALANCEAMENTO: calibrar na Fase 4]
+GameConstants.Duo = {
+	ActivatorEnergy = 100, -- energia mínima de quem aciona (cheia)
+	PartnerEnergyFraction = 0.9, -- fração mínima da energia máxima do parceiro
+	PowerBonus = 1.35, -- multiplicador sobre a soma dos PowerMultiplier das duas Ultimates
+	InterruptManualOnly = true, -- Auto dispara a combinada, mas não interrompe o chefe
+	AutoPrefersDuo = true, -- dupla pronta tem prioridade sobre Ultimates solo no Auto
+	MaxVfxPerSecond = 24, -- orçamento de VFX no palco (cliente corta efeitos secundários acima disso)
+	DisableSecondaryVfxAtSpeed = 3, -- a partir deste Speed o palco descarta speedlines e VFX secundários
+}
+
 GameConstants.Speed = {
 	Allowed = { 1, 2, 3 } :: { number },
 	FreeMaxSpeed = 2, -- 1x e 2x grátis

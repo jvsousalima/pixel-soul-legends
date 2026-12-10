@@ -91,6 +91,9 @@ local slots: { ToastSlot } = {}
 local ready = false
 local popupQueue: { Types.RewardPopup } = {}
 local popupOpen = false
+-- Conquistas: um aviso por conquista por sessão; durante a tela de resultado esperam (não cobrem as recompensas).
+local badgeToastShown: { [string]: boolean } = {}
+local badgeToastQueue: { string } = {}
 
 local Toasts = {}
 
@@ -275,16 +278,13 @@ local function showPopupModal(popup: Types.RewardPopup)
 		rest.PetIds = nil
 	end
 	local lines = Lookup.RewardLines(rest, popup.PremiumGems, Format.Number)
-	local continued = false
 	local handle = PixelComponents.Modal({
 		Title = Lookup.PopupTitle(popup.Title),
 		Width = 520,
+		-- Fechar (Continuar, toque fora ou Voltar) = visto: o servidor já pagou a recompensa e só avisa uma vez.
+		-- Recolocar na fila fazia o popup (ex.: "Equipe inicial") reaparecer depois de uma batalha.
 		OnClose = function()
 			popupOpen = false
-			-- Uma batalha começou com o popup aberto: volta para o começo da fila.
-			if not continued and holdPopups() then
-				table.insert(popupQueue, 1, popup)
-			end
 			task.defer(showNextPopup)
 		end,
 	})
@@ -370,7 +370,6 @@ local function showPopupModal(popup: Types.RewardPopup)
 		})
 	end
 	handle:AddButton("Continuar", "Primary", function()
-		continued = true
 		handle:Close()
 	end)
 	PixelComponents.FocusFooter(handle)
@@ -437,26 +436,51 @@ function Toasts.Init(root: Frame)
 	Viewport.Changed:Connect(relayout)
 end
 
+local function badgeMessage(badgeKey: string, titleId: string): string
+	local def = BadgeCatalog.ById[badgeKey]
+	local message = `Conquista desbloqueada: {if def ~= nil then def.Name else badgeKey}`
+	if titleId ~= "" then
+		message ..= ` (título {Lookup.TitleName(titleId)})`
+	end
+	return message
+end
+
+-- Mostra as conquistas que esperaram a tela de resultado fechar.
+local function flushBadgeToasts()
+	if holdPopups() then
+		return
+	end
+	for _, message in badgeToastQueue do
+		Toasts.Show("Success", message, 5)
+	end
+	table.clear(badgeToastQueue)
+end
+
 -- Conecta os eventos já no Start (antes do carregamento): recompensas esperam na fila.
 function Toasts.Start()
 	StateController.Notified:Connect(function(notification: Types.Notification)
 		Toasts.Show(notification.Level, notification.Text)
 	end)
 	StateController.BadgeAwarded:Connect(function(payload)
-		local def = BadgeCatalog.ById[payload.BadgeKey]
-		local name = if def ~= nil then def.Name else payload.BadgeKey
-		AudioController.PlaySfx("Badge")
-		local message = `Conquista desbloqueada: {name}`
-		if payload.TitleId ~= "" then
-			message ..= ` (título {Lookup.TitleName(payload.TitleId)})`
+		if badgeToastShown[payload.BadgeKey] == true then
+			return
 		end
-		Toasts.Show("Success", message, 5)
+		badgeToastShown[payload.BadgeKey] = true
+		AudioController.PlaySfx("Badge")
+		local message = badgeMessage(payload.BadgeKey, payload.TitleId)
+		if ready and holdPopups() then
+			table.insert(badgeToastQueue, message)
+		else
+			Toasts.Show("Success", message, 5)
+		end
 	end)
 	StateController.RewardReceived:Connect(onRewardReceived)
 	StateController.BattleClosed:Connect(function()
+		task.defer(flushBadgeToasts)
 		task.defer(showNextPopup)
 	end)
 	StateController.BattleStarted:Connect(function()
+		task.defer(flushBadgeToasts)
 		task.defer(showNextPopup)
 	end)
 end

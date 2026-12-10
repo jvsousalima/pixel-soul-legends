@@ -150,6 +150,9 @@ export type StateControllerApi = {
 	-- Sai da batalha ou da tela de resultado para o lobby. Cancela o Auto-Continue pendente.
 	LeaveBattle: () -> (),
 	UseUltimate: (slot: number) -> boolean, -- false se não pode agora (sem energia, morto, fora de combate)
+	-- Só leitura: (dupla, slot de quem aciona, slot do parceiro) que um clique em `slot` dispararia agora
+	-- (DuoCatalog.Preview com members/contexto do estado atual). nil fora de combate.
+	PreviewDuo: (slot: number) -> (Types.DuoUltimateDef?, number?, number?),
 	UpdateSettings: (changes: NetworkSchema.UpdateSettingsRequest) -> Response<Types.SettingsData>,
 	ClaimOffline: () -> Response<Types.RewardBundle>,
 

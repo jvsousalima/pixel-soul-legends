@@ -86,6 +86,14 @@ check("standard sem shiny", standard.ShinyChance == 0)
 check("pet com shiny", petBanner.ShinyChance == GameConstants.Gacha.ShinyChance)
 check("kind standard", standard.Kind == "Standard")
 check("kind pet", petBanner.Kind == "Pet")
+do
+	-- Fase 3.5: o pool Secret do banner padrão inclui os dois novos heróis (taxas continuam as aprovadas).
+	local secretPool = standard.Pool.Secret
+	check("pool Secret tem void_chronarch", table.find(secretPool, "void_chronarch") ~= nil)
+	check("pool Secret tem saint_envoy", table.find(secretPool, "saint_envoy") ~= nil)
+	check("pool Secret tem shade_tamer", table.find(secretPool, "shade_tamer") ~= nil)
+	check("pool Secret tem 3 heróis", #secretPool == 3)
+end
 check(
 	"pool de heróis só IsSummonable",
 	(function(): boolean

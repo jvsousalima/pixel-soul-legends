@@ -766,7 +766,11 @@ function PixelComponents.AttachTooltip(object: GuiObject, textSource: string | (
 		cancel()
 		pending = task.delay(delay, function()
 			pending = nil
-			PixelComponents.ShowTooltip(resolve(), object)
+			local text = resolve()
+			-- Texto vazio = sem dica agora (ex.: card sem dupla possível).
+			if text ~= "" then
+				PixelComponents.ShowTooltip(text, object)
+			end
 		end)
 	end
 	local connections: { RBXScriptConnection } = {

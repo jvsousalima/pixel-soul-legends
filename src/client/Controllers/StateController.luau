@@ -17,7 +17,11 @@ local GameConstants = require("@game/ReplicatedStorage/Shared/Constants/GameCons
 local NetworkSchema = require("@game/ReplicatedStorage/Shared/Modules/NetworkSchema")
 local Signal = require("@game/ReplicatedStorage/Shared/Modules/Signal")
 local ClientTypes = require("../ClientTypes")
+local DuoCatalog = require("@game/ReplicatedStorage/Shared/Constants/DuoCatalog")
+local HeroCatalog = require("@game/ReplicatedStorage/Shared/Constants/HeroCatalog")
+local AwakeningCatalog = require("@game/ReplicatedStorage/Shared/Constants/AwakeningCatalog")
 local NetworkClient = require("./NetworkClient")
+local UltimateGate = require("./UltimateGate")
 
 type BattleView = ClientTypes.BattleView
 type CombatantState = ClientTypes.CombatantState
@@ -305,13 +309,59 @@ local function leaveBattle()
 	task.spawn(NetworkClient.RetreatBattle, view.BattleId)
 end
 
+-- Ultimate solo do herói (a do Awakening, se despertado) interrompe o chefe? Mesmo cálculo do servidor.
+local function soloInterrupts(combatant: CombatantState): boolean
+	local snapshot = combatant.Snapshot
+	local hero = HeroCatalog.ById[snapshot.DefId]
+	if hero == nil then
+		return false
+	end
+	local ultimate = hero.Ultimate
+	if snapshot.IsAwakened then
+		for _, id in AwakeningCatalog.Order do
+			local awakening = AwakeningCatalog.ById[id]
+			if awakening.HeroId == snapshot.DefId and awakening.Ultimate ~= nil then
+				ultimate = awakening.Ultimate
+				break
+			end
+		end
+	end
+	return UltimateGate.SoloInterrupts(ultimate.CanInterrupt, ultimate.Target)
+end
+
+local function previewDuo(slot: number): (Types.DuoUltimateDef?, number?, number?)
+	local view = battle
+	if view == nil or view.Phase ~= "Running" then
+		return nil, nil, nil
+	end
+	return UltimateGate.Preview(
+		slot,
+		view.Combatants :: any,
+		GameConstants.Team.HeroSlots,
+		view.Telegraph ~= nil,
+		soloInterrupts :: any,
+		DuoCatalog.Preview :: any
+	)
+end
+
+local function canSendUltimate(view: BattleView, slot: number): boolean
+	return UltimateGate.CanSend(
+		slot,
+		view.Combatants :: any,
+		GameConstants.Team.HeroSlots,
+		view.Telegraph ~= nil,
+		soloInterrupts :: any,
+		DuoCatalog.Preview :: any
+	)
+end
+
 local function useUltimate(slot: number): boolean
 	local view = battle
 	if view == nil or view.Phase ~= "Running" then
 		return false
 	end
-	local combatant = view.Combatants[slot]
-	if combatant == nil or not combatant.Alive or combatant.Energy < combatant.Snapshot.MaxEnergy then
+	-- Energia cheia OU dupla possível para o slot (Preview, a mesma regra do servidor): o servidor decide o que sai.
+	if not canSendUltimate(view, slot) then
 		return false
 	end
 	local now = os.clock()
@@ -408,6 +458,7 @@ local StateController: ClientTypes.StateControllerApi = {
 	StartBattle = startBattle,
 	LeaveBattle = leaveBattle,
 	UseUltimate = useUltimate,
+	PreviewDuo = previewDuo,
 	UpdateSettings = function(changes)
 		return NetworkClient.UpdateSettings(changes)
 	end,

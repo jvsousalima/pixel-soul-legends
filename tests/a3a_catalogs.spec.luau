@@ -74,7 +74,7 @@ local function validSkill(skill: Types.SkillDef?, expectedKind: Types.SkillKind)
 end
 
 -- Heróis
-check("20 heróis", #HeroCatalog.Order == 20)
+check("22 heróis", #HeroCatalog.Order == 22)
 local rarities: { [string]: number } = {}
 local elements: { [string]: number } = {}
 local roles: { [string]: number } = {}
@@ -120,8 +120,13 @@ check("skills válidas e únicas", skillsOk)
 for _, rarity in GameConstants.Rarity.Order do
 	check("raridade presente: " .. rarity, (rarities[rarity] or 0) >= 1)
 end
+-- Luz e Trevas ganharam o Saint Envoy e o Shade Tamer (Secret): 5 heróis; os demais elementos têm 4.
+local expectedPerElement: { [string]: number } = { Fire = 4, Water = 4, Nature = 4, Light = 5, Dark = 5 }
 for _, element in GameConstants.Element.Order do
-	check("elemento com 4 heróis: " .. element, elements[element] == 4)
+	check(
+		"elemento com " .. tostring(expectedPerElement[element]) .. " heróis: " .. element,
+		elements[element] == expectedPerElement[element]
+	)
 end
 for _, role in { "Tank", "DPS", "Support" } do
 	check("papel presente: " .. role, (roles[role] or 0) >= 1)
@@ -140,6 +145,31 @@ check(
 	"chrono_weaver Rare/Water/Support",
 	weaver ~= nil and weaver.Rarity == "Rare" and weaver.Element == "Water" and weaver.Role == "Support"
 )
+local envoy = HeroCatalog.ById.saint_envoy
+check(
+	"saint_envoy Secret/Light/Support com Awakening",
+	envoy ~= nil
+		and envoy.Rarity == "Secret"
+		and envoy.Element == "Light"
+		and envoy.Role == "Support"
+		and envoy.AwakeningId == "saint_envoy_awakened"
+)
+local tamer = HeroCatalog.ById.shade_tamer
+check(
+	"shade_tamer Secret/Dark/DPS com Awakening",
+	tamer ~= nil
+		and tamer.Rarity == "Secret"
+		and tamer.Element == "Dark"
+		and tamer.Role == "DPS"
+		and tamer.AwakeningId == "shade_tamer_awakened"
+)
+check(
+	"shade_tamer: Ultimate AoE que interrompe e reforça aliados",
+	tamer ~= nil
+		and tamer.Ultimate.Target == "AllEnemies"
+		and tamer.Ultimate.CanInterrupt
+		and #tamer.Ultimate.Effects >= 2
+)
 local arbiter = HeroCatalog.ById.astral_arbiter
 check(
 	"astral_arbiter Divine/Light/DPS",
@@ -147,14 +177,14 @@ check(
 )
 
 -- Awakenings
-check("8 awakenings", #AwakeningCatalog.Order == 8)
+check("10 awakenings", #AwakeningCatalog.Order == 10)
 local awakeningCount = 0
 for _, id in HeroCatalog.Order do
 	if HeroCatalog.ById[id].AwakeningId ~= nil then
 		awakeningCount += 1
 	end
 end
-check("8 heróis apontam para awakening", awakeningCount == 8)
+check("10 heróis apontam para awakening", awakeningCount == 10)
 for _, id in AwakeningCatalog.Order do
 	local def = AwakeningCatalog.ById[id]
 	local heroDef = HeroCatalog.ById[def.HeroId]

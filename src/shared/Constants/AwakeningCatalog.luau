@@ -1,10 +1,10 @@
 --!strict
 --[[
-	AwakeningCatalog.luau — 8 Awakenings (Id = "<heroId>_awakened") — Agente 3A.
+	AwakeningCatalog.luau — 10 Awakenings (Id = "<heroId>_awakened") — Agente 3A.
 	Tema visual: Anime Shonen (clãs, dojos, espíritos e técnicas); ids e mecânica inalterados.
 
 	[BASE: calibrar no playtest] Requisitos e custos por raridade (sinks de Gold/BoundGems):
-	Rare 30/3 cópias, Epic 40/4, Legendary 50/5, Mythic 60/6, Divine 70/6.
+	Rare 30/3 cópias, Epic 40/4, Legendary 50/5, Mythic 60/6, Secret 65/6, Divine 70/6.
 ]]
 
 local Types = require("../Types")
@@ -204,6 +204,51 @@ local awakenings: { AwakeningDef } = {
 			5.0,
 			0,
 			{ E("DefenseDown", 1, 50, 0.4) },
+			true
+		)
+	),
+	awakening(
+		"saint_envoy",
+		"Saint Envoy, Expresso Celestial",
+		"O Expresso Bendito ganha trilhos de luz: cura, escudo e proteção ainda maiores para toda a equipe.",
+		65,
+		6,
+		700000,
+		1500,
+		1.7,
+		U(
+			"saint_envoy_awakened_ult",
+			"Celestial Express",
+			"O Expresso Celestial varre o campo: cura imensa, escudo, ataque, defesa e regeneração para toda a equipe.",
+			"AllAllies",
+			0,
+			3.0,
+			{
+				E("Shield", 1, 60, 1.6),
+				E("AttackUp", 1, 60, 0.3),
+				E("DefenseUp", 1, 60, 0.3),
+				E("Regen", 1, 60, 0.45),
+			},
+			false
+		)
+	),
+	awakening(
+		"shade_tamer",
+		"Shade Tamer, Besta Suprema",
+		"A besta de sombra atinge a forma suprema e responde a cada golpe sofrido com mais oito lâminas.",
+		65,
+		6,
+		700000,
+		1500,
+		1.7,
+		U(
+			"shade_tamer_awakened_ult",
+			"Eight-Edge Convergence",
+			"As oito lâminas convergem: dano devastador em todos os inimigos e grande reforço de ataque e defesa à equipe.",
+			"AllEnemies",
+			4.2,
+			0,
+			{ E("AttackUp", 1, 50, 0.4), E("DefenseUp", 1, 50, 0.3), E("DefenseDown", 1, 40, 0.2) },
 			true
 		)
 	),

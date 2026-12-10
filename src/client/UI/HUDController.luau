@@ -26,6 +26,7 @@ local GameConstants = require("@game/ReplicatedStorage/Shared/Constants/GameCons
 local CombatMath = require("@game/ReplicatedStorage/Shared/Modules/CombatMath")
 local StageCatalog = require("@game/ReplicatedStorage/Shared/Constants/StageCatalog")
 local Trove = require("@game/ReplicatedStorage/Shared/Modules/Trove")
+local DuoCatalog = require("@game/ReplicatedStorage/Shared/Constants/DuoCatalog")
 local ClientTypes = require("../ClientTypes")
 local StateController = require("../Controllers/StateController")
 local SpriteRenderer = require("../Controllers/SpriteRenderer")
@@ -44,6 +45,7 @@ local InputGate = require("./InputGate")
 local PanelHints = require("./PanelHints")
 local LayoutMath = require("./LayoutMath")
 local TeamMath = require("./TeamMath")
+local ComboIndicatorLogic = require("./ComboIndicatorLogic")
 
 type BattleView = ClientTypes.BattleView
 type MenuSpec = {
@@ -86,6 +88,17 @@ type UltSlot = {
 	Pulse: Tween?,
 	Mode: string,
 	DefId: string,
+	-- COMBO! (Ultimate Combinada): só indica; o servidor solta a combinada.
+	StarRow: Frame,
+	ComboRing: Frame,
+	ComboStroke: UIStroke,
+	ComboSeal: PixelComponents.FrameHandle,
+	ComboName: TextLabel,
+	ComboFlash: Frame,
+	Combo: ComboIndicatorLogic.Highlight?,
+	ComboPulse: Tween?,
+	ComboBounce: Tween?,
+	ComboFlashTween: Tween?,
 }
 
 local New = PixelComponents.New
@@ -114,6 +127,10 @@ local SIDE_GAP = 6
 local SUMMON_W = 230
 local ULT_WIDTH = 150
 local ULT_HEIGHT = 150
+-- DuoCatalog cumpre a API de ComboIndicatorLogic.Catalog; o cast evita a invariância de tipos entre DuoUltimateDef e DuoInfo.
+local comboCatalog: ComboIndicatorLogic.Catalog = DuoCatalog :: any
+local COMBO_SEAL_POSITION = UDim2.fromOffset(4, 5)
+local COMBO_SEAL_BOUNCE = UDim2.fromOffset(4, 2)
 local AUTO_CONTINUE_LABELS: { [string]: string } = { Off = "Parar", Repeat = "Repetir", Next = "Próximo" }
 local AUTO_CONTINUE_ORDER: { Types.AutoContinueMode } = { "Off", "Repeat", "Next" }
 local STATUS_BLOCKERS: { { Id: string, Text: string } } = {
@@ -149,6 +166,7 @@ local bossFrame: Frame? = nil
 local bossName: TextLabel? = nil
 local bossBar: PixelComponents.BarHandle? = nil
 local ultSlots: { UltSlot } = {}
+local comboState: { [number]: ComboIndicatorLogic.Highlight } = {}
 local autoButton: PixelComponents.ButtonHandle? = nil
 local speedButtons: { PixelComponents.ButtonHandle } = {}
 local telegraphBanner: Frame? = nil
@@ -179,6 +197,7 @@ local dirtySlots: { [number]: boolean } = {}
 local dirtyBoss = false
 local dirtyTelegraph = false
 local dirtyTop = false
+local dirtyCombo = false
 local flushQueued = false
 
 local HUDController = {}
@@ -593,6 +612,16 @@ local function buildLobby(root: Frame)
 	)
 end
 
+-- Selo COMBO! e linha do nome da técnica conforme a largura do card (cards estreitos mostram só o selo).
+local function applyComboLayout(ult: UltSlot)
+	local layout = ComboIndicatorLogic.Layout(ult.Button.Size.X.Offset)
+	ult.ComboSeal.Root.Size = UDim2.fromOffset(layout.SealWidth, layout.SealHeight)
+	local showName = ult.Combo ~= nil and layout.ShowName
+	ult.ComboName.Size = UDim2.new(1, 0, 0, layout.NameHeight)
+	ult.ComboName.Visible = showName
+	ult.SkillLabel.Visible = not showName
+end
+
 -- Compacto: barra com 5 botões (PETS e GUILD vão para MORE). Alturas vêm de LayoutMath.
 local function layoutLobby()
 	local bar = sideBar
@@ -638,6 +667,7 @@ local function layoutLobby()
 		ultBar.Position = UDim2.new(0, (width + 24 + design.X - SUMMON_W - 24) / 2, 1, -10)
 		for _, ult in ultSlots do
 			ult.Button.Size = UDim2.fromOffset(cardWidth, ULT_HEIGHT)
+			applyComboLayout(ult)
 		end
 	end
 end
@@ -733,6 +763,182 @@ local function updateUltimate(ult: UltSlot)
 	else
 		setUltMode(ult, "Idle", "")
 	end
+end
+
+-- ---------------------------------------------------------------------
+-- COMBO! (Ultimate Combinada): destaque nos dois cards da dupla pronta
+-- ---------------------------------------------------------------------
+
+local function stopComboTweens(ult: UltSlot)
+	local pulse = ult.ComboPulse
+	if pulse ~= nil then
+		pulse:Cancel()
+		ult.ComboPulse = nil
+	end
+	local bounce = ult.ComboBounce
+	if bounce ~= nil then
+		bounce:Cancel()
+		ult.ComboBounce = nil
+	end
+end
+
+local function stopComboFlash(ult: UltSlot)
+	local flash = ult.ComboFlashTween
+	if flash ~= nil then
+		flash:Cancel()
+		ult.ComboFlashTween = nil
+	end
+	ult.ComboFlash.Visible = false
+end
+
+local function isBlocked(combatant: ClientTypes.CombatantState): boolean
+	for _, blocker in STATUS_BLOCKERS do
+		if combatant.Statuses[blocker.Id] == true then
+			return true
+		end
+	end
+	return false
+end
+
+local function comboCards(view: BattleView): { ComboIndicatorLogic.CardInput }
+	local cards: { ComboIndicatorLogic.CardInput } = {}
+	for slot = 1, GameConstants.Team.HeroSlots do
+		local combatant = view.Combatants[slot]
+		if combatant ~= nil then
+			table.insert(cards, {
+				Slot = slot,
+				HeroId = combatant.Snapshot.DefId,
+				Alive = combatant.Alive,
+				Energy = combatant.Energy,
+				MaxEnergy = combatant.Snapshot.MaxEnergy,
+				Blocked = isBlocked(combatant),
+			})
+		end
+	end
+	return cards
+end
+
+-- Cor do elemento levemente clareada para não sumir no fundo índigo (Trevas).
+local function comboColor(combatant: ClientTypes.CombatantState?): Color3
+	if combatant == nil then
+		return Color.BrassHi
+	end
+	return Lookup.ElementColor(combatant.Snapshot.Element):Lerp(Color.Ivory, 0.25)
+end
+
+local function setCombo(ult: UltSlot, highlight: ComboIndicatorLogic.Highlight?, view: BattleView)
+	stopComboTweens(ult)
+	ult.Combo = highlight
+	if highlight == nil then
+		ult.ComboRing.Visible = false
+		ult.ComboSeal.Root.Visible = false
+		ult.StarRow.Visible = true
+		applyComboLayout(ult)
+		return
+	end
+	local own = comboColor(view.Combatants[ult.Slot])
+	local partner = comboColor(view.Combatants[highlight.PartnerSlot])
+	ult.ComboName.Text = highlight.DuoName
+	ult.ComboStroke.Color = own
+	ult.ComboStroke.Transparency = 0
+	ult.ComboRing.Visible = true
+	-- O selo ocupa o lugar das estrelas enquanto o COMBO! está ativo.
+	ult.StarRow.Visible = false
+	ult.ComboSeal.Root.Position = COMBO_SEAL_POSITION
+	ult.ComboSeal.Root.Visible = true
+	applyComboLayout(ult)
+	-- Cada card pulsa da própria cor para a do parceiro: os dois se alternam em sincronia.
+	local pulse = TweenService:Create(
+		ult.ComboStroke,
+		TweenInfo.new(0.45, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
+		{ Color = partner, Transparency = 0.4 }
+	)
+	pulse:Play()
+	ult.ComboPulse = pulse
+	local bounce = TweenService:Create(
+		ult.ComboSeal.Root,
+		TweenInfo.new(0.35, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true),
+		{ Position = COMBO_SEAL_BOUNCE }
+	)
+	bounce:Play()
+	ult.ComboBounce = bounce
+end
+
+-- Contexto do clique manual: chefe carregando e quais Ultimates solo interrompem (alvo: todos os inimigos).
+local function comboContext(view: BattleView): ComboIndicatorLogic.PreviewContext
+	local interrupts: { [number]: boolean } = {}
+	for slot = 1, GameConstants.Team.HeroSlots do
+		local combatant = view.Combatants[slot]
+		if combatant ~= nil then
+			local skill = Lookup.UltimateSkill(combatant.Snapshot)
+			interrupts[slot] = skill ~= nil and skill.CanInterrupt and skill.Target == "AllEnemies"
+		end
+	end
+	return { BossCharging = view.Telegraph ~= nil, SoloInterrupts = interrupts }
+end
+
+-- Recalcula a dupla pronta e só mexe nos cards cujo destaque mudou.
+local function refreshCombo(view: BattleView)
+	local nextState: { [number]: ComboIndicatorLogic.Highlight } = {}
+	if view.Phase == "Running" then
+		nextState = ComboIndicatorLogic.Compute(comboCards(view), comboCatalog, comboContext(view))
+	end
+	local changed = ComboIndicatorLogic.ChangedSlots(comboState, nextState)
+	comboState = nextState
+	for _, slot in changed do
+		local ult = ultSlots[slot]
+		if ult ~= nil then
+			setCombo(ult, nextState[slot], view)
+		end
+	end
+end
+
+local function clearCombo()
+	comboState = {}
+	for _, ult in ultSlots do
+		stopComboTweens(ult)
+		stopComboFlash(ult)
+		ult.Combo = nil
+		ult.ComboRing.Visible = false
+		ult.ComboSeal.Root.Visible = false
+		ult.StarRow.Visible = true
+		applyComboLayout(ult)
+	end
+	dirtyCombo = false
+end
+
+-- Flash curto e combinado nos dois cards que soltaram a dupla.
+local function flashCombo(slot: number)
+	local ult = ultSlots[slot]
+	if ult == nil or not ult.Button.Visible then
+		return
+	end
+	stopComboFlash(ult)
+	local flash = ult.ComboFlash
+	flash.BackgroundTransparency = 0.2
+	flash.Visible = true
+	local tween = TweenService:Create(
+		flash,
+		TweenInfo.new(0.3, Enum.EasingStyle.Quad, Enum.EasingDirection.Out),
+		{ BackgroundTransparency = 1 }
+	)
+	tween.Completed:Once(function()
+		-- Um flash cancelado por outro mais novo não pode esconder o novo.
+		if ult.ComboFlashTween == tween then
+			ult.ComboFlashTween = nil
+			flash.Visible = false
+		end
+	end)
+	ult.ComboFlashTween = tween
+	tween:Play()
+end
+
+local function comboHint(slot: number): string
+	local view = StateController.GetBattle()
+	if view == nil then
+		return ""
+	end
+	return ComboIndicatorLogic.HintFor(slot, comboCards(view), comboCatalog, comboState, Lookup.NameOf)
 end
 
 local function refreshUltAssets(ult: UltSlot, view: BattleView)
@@ -869,6 +1075,39 @@ local function buildUltimate(parent: Frame, slot: number): UltSlot
 		ZIndex = 5,
 	}, tag)
 	SpriteRenderer.CreateIcon(tagIcon, "Interrupt")
+	-- COMBO!: selo no lugar das estrelas e linha do nome da técnica sobre o nome da Ultimate.
+	local seal = PixelComponents.PixelFrame(portrait, {
+		Style = "Card",
+		Fill = Color.BrassHi,
+		Accent = Color.BrassDark,
+		Name = "ComboSeal",
+		Position = COMBO_SEAL_POSITION,
+		Size = UDim2.fromOffset(68, 24),
+		PadX = 2,
+	})
+	seal.Root.Visible = false
+	seal.Root.ZIndex = 6
+	local sealText = PixelComponents.Label(seal.Content, "COMBO!", "Ink", {
+		Size = UDim2.fromScale(1, 1),
+		TextSize = TextSize.Small,
+		AlignX = Enum.TextXAlignment.Center,
+	})
+	sealText.ZIndex = 7
+	PixelComponents.FitText(sealText, TextSize.Small, 12)
+	local comboName = PixelComponents.Label(portrait, "", "Body", {
+		Name = "ComboName",
+		AnchorPoint = Vector2.new(0, 1),
+		Position = UDim2.fromScale(0, 1),
+		Size = UDim2.new(1, 0, 0, 24),
+		TextSize = TextSize.Small,
+		AlignX = Enum.TextXAlignment.Center,
+		Color = Color.BrassHi,
+	})
+	comboName.BackgroundColor3 = Color.Ink
+	comboName.BackgroundTransparency = 0.15
+	comboName.ZIndex = 5
+	comboName.Visible = false
+	PixelComponents.FitText(comboName, TextSize.Small, 12)
 	local hp = PixelComponents.AnimatedBar(content, {
 		AnchorPoint = Vector2.new(0, 1),
 		Position = UDim2.new(0, 0, 1, -20),
@@ -904,6 +1143,29 @@ local function buildUltimate(parent: Frame, slot: number): UltSlot
 		ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
 		Enabled = false,
 	}, frame.Root)
+	-- Anel pulsante nas cores dos dois elementos (UIStroke próprio: não briga com o pulso Pronta/Interromper).
+	local comboRing: Frame = New("Frame", {
+		Name = "ComboRing",
+		BackgroundTransparency = 1,
+		Size = UDim2.fromScale(1, 1),
+		Visible = false,
+		Active = false,
+		ZIndex = 9,
+	}, frame.Root)
+	local comboStroke: UIStroke = New("UIStroke", {
+		Color = Color.BrassHi,
+		Thickness = 4,
+		ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+	}, comboRing)
+	local comboFlash: Frame = New("Frame", {
+		Name = "ComboFlash",
+		BackgroundColor3 = Color.Ivory,
+		BackgroundTransparency = 1,
+		Size = UDim2.fromScale(1, 1),
+		Visible = false,
+		Active = false,
+		ZIndex = 10,
+	}, content)
 	PixelComponents.KeyHint(frame.Content, ("Ultimate" .. slot) :: any, {
 		AnchorPoint = Vector2.new(1, 0),
 		Position = UDim2.new(1, 0, 0, -2),
@@ -932,6 +1194,16 @@ local function buildUltimate(parent: Frame, slot: number): UltSlot
 		Pulse = nil,
 		Mode = "",
 		DefId = "",
+		StarRow = starRow,
+		ComboRing = comboRing,
+		ComboStroke = comboStroke,
+		ComboSeal = seal,
+		ComboName = comboName,
+		ComboFlash = comboFlash,
+		Combo = nil,
+		ComboPulse = nil,
+		ComboBounce = nil,
+		ComboFlashTween = nil,
 	}
 end
 
@@ -1683,7 +1955,17 @@ function HUDController.Mount(root: Frame)
 		local ult = buildUltimate(ultBar, slot)
 		table.insert(ultSlots, ult)
 		InputActions.BindButton(("Ultimate" .. slot) :: any, ult.Button)
+		-- Dica "Dupla: parceiro - técnica" (hover no PC, toque longo no celular); vazia quando não há dupla possível.
+		PixelComponents.AttachTooltip(ult.Button, function(): string
+			return comboHint(slot)
+		end, trove)
 	end
+	trove:Add(function()
+		for _, ult in ultSlots do
+			stopComboTweens(ult)
+			stopComboFlash(ult)
+		end
+	end)
 	buildTelegraph(battle)
 	layoutBattleCompact()
 	trove:Add(Viewport.Changed:Connect(layoutBattleCompact))
@@ -1705,6 +1987,13 @@ local function flush()
 		end
 	end
 	table.clear(dirtySlots)
+	if dirtyCombo then
+		dirtyCombo = false
+		local view = StateController.GetBattle()
+		if view ~= nil then
+			refreshCombo(view)
+		end
+	end
 	if dirtyBoss then
 		dirtyBoss = false
 		updateBoss()
@@ -1729,8 +2018,9 @@ end
 local function markSlot(slot: number)
 	if slot >= 1 and slot <= GameConstants.Team.HeroSlots then
 		dirtySlots[slot] = true
-		-- Energia/vida de um herói muda quais Ultimates interrompem: reavalia o aviso.
+		-- Energia/vida/status de um herói muda quais Ultimates interrompem e quais duplas estão prontas.
 		dirtyTelegraph = true
+		dirtyCombo = true
 	elseif slot >= GameConstants.Team.FirstEnemySlot then
 		dirtyBoss = true
 	end
@@ -1742,6 +2032,7 @@ local function markAllHeroes()
 		dirtySlots[slot] = true
 	end
 	dirtyTelegraph = true
+	dirtyCombo = true
 	scheduleFlush()
 end
 
@@ -1759,7 +2050,19 @@ local function onCombatEvent(_view: BattleView, event: Types.CombatEvent)
 	elseif event.Kind == "WaveStart" then
 		dirtyTop = true
 		dirtyBoss = true
+		dirtyCombo = true
 		scheduleFlush()
+	elseif event.Kind == "DuoUltimate" then
+		-- Os dois cards zeram a energia pelos eventos Energy normais; aqui só o flash combinado e o nome da técnica.
+		flashCombo(event.Source)
+		flashCombo(event.Partner)
+		if event.Manual then
+			local duo = DuoCatalog.Get(event.DuoId)
+			if duo ~= nil then
+				Toasts.Show("Info", `Dupla: {duo.Name}!`, 2.2)
+			end
+		end
+		markAllHeroes()
 	elseif event.Kind == "Telegraph" or event.Kind == "Ultimate" then
 		markAllHeroes()
 	elseif event.Kind == "Interrupted" then
@@ -1781,9 +2084,11 @@ local function showBattle(view: BattleView)
 	battle.Visible = true
 	hideResult()
 	InputActions.SetBattleActive(true)
+	clearCombo()
 	for _, ult in ultSlots do
 		refreshUltAssets(ult, view)
 	end
+	refreshCombo(view)
 	updateTop()
 	updateBoss()
 	updateTelegraph()
@@ -1803,6 +2108,7 @@ local function showLobby()
 		stopPulse(ult)
 		ult.Mode = ""
 	end
+	clearCombo()
 	InputActions.SetBattleActive(false)
 	updateCurrencies(false)
 	updateAccount()
@@ -1967,6 +2273,7 @@ function HUDController.Start()
 	trove:Add(StateController.CombatEvent:Connect(onCombatEvent))
 	trove:Add(StateController.BattleEnded:Connect(function(view: BattleView, result: ClientTypes.BattleResultView)
 		showResult(view, result)
+		clearCombo()
 		for _, ult in ultSlots do
 			updateUltimate(ult)
 		end

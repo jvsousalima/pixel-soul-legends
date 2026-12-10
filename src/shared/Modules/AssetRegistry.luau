@@ -80,6 +80,11 @@ local ID_BOSS_ONI = "rbxassetid://95798382488220"
 local ID_BG_LANTERN = "rbxassetid://105891726422074"
 local ID_BANNER_ECLIPSE = "rbxassetid://84920138723379"
 local ID_VFX_SLASH = "rbxassetid://86715172416736"
+local ID_VFX_FIRE_PILLAR = "rbxassetid://91863295028483"
+local ID_VFX_LIGHTNING = "rbxassetid://109324116347517"
+local ID_VFX_ECLIPSE_BURST = "rbxassetid://75212527269656"
+local ID_MINION_SHADOW = "rbxassetid://86057440059717"
+local ID_MINION_ONI = "rbxassetid://84335909004455"
 
 local SPRITE_OVERRIDES: { [string]: ImageOverride } = {
 	cinder_apprentice = { Image = ID_HERO_FLAME, Faces = "Right" }, -- Blaze Snap
@@ -87,9 +92,14 @@ local SPRITE_OVERRIDES: { [string]: ImageOverride } = {
 	aurum_sentinel = { Image = ID_HERO_SPIRIT, Faces = "Right" }, -- Aura Paladin
 	void_chronarch = { Image = ID_HERO_ECLIPSE, Faces = "Right" }, -- Abyss Blade (exclusivo)
 	boss_slag_colossus = { Image = ID_BOSS_ONI, Faces = "Left" }, -- Crimson Shogun
-	-- Ainda sem arte: o usuário vai gerar. Preencher aqui (Image = "rbxassetid://...").
-	minion_shadow_rogue = { Image = "", Faces = "Left" },
-	minion_cursed_oni = { Image = "", Faces = "Left" },
+	minion_shadow_rogue = { Image = ID_MINION_SHADOW, Faces = "Left" }, -- coluna Minion
+	minion_cursed_oni = { Image = ID_MINION_ONI, Faces = "Left" }, -- coluna Brute
+	-- PENDENTE de upload pelo usuário (Asset Manager): colar o id em Image e o stand-in some sozinho.
+	-- Arquivos: assets/processed/hero_saint_jojo*.png e hero_megumi_mahoraga*.png (ver docs/PIVOT_SHONEN.md).
+	saint_envoy = { Image = "", Faces = "Right" },
+	saint_envoy_awakened = { Image = "", Faces = "Right" },
+	shade_tamer = { Image = "", Faces = "Right" },
+	shade_tamer_awakened = { Image = "", Faces = "Right" },
 }
 local PORTRAIT_OVERRIDES: { [string]: ImageOverride } = {}
 -- Fundos de tela cheia e banners (chaves em AssetRegistry.Backdrops).
@@ -100,6 +110,9 @@ local BACKDROP_OVERRIDES: { [string]: ImageOverride } = {
 -- Efeitos de golpe (chaves em AssetRegistry.Vfx).
 local VFX_OVERRIDES: { [string]: ImageOverride } = {
 	anime_slash = { Image = ID_VFX_SLASH }, -- arco azul, curva aberta para a esquerda
+	fire_pillar = { Image = ID_VFX_FIRE_PILLAR }, -- coluna de fogo vertical (384x384)
+	lightning_strike = { Image = ID_VFX_LIGHTNING }, -- raio descendo da esquerda para o chão com explosão
+	eclipse_burst = { Image = ID_VFX_ECLIPSE_BURST }, -- esfera escura com dois cortes vermelhos em X
 }
 -- Chave = IconKey (AssetRegistry.IconKeys).
 local ICON_OVERRIDES: { [string]: ImageOverride } = {}
@@ -323,6 +336,18 @@ end
 registerSprite(MINION_KEY)
 registerSprite(BRUTE_KEY)
 
+-- Heróis Secret ainda sem arte no Roblox (o usuário envia pelo Asset Manager e cola o id em SPRITE_OVERRIDES).
+-- Element/Role só valem enquanto o HeroCatalog não tiver o herói; com o herói no catálogo, vale o do catálogo.
+type PendingHero = { Key: string, AwakenedKey: string, Element: string, Role: string }
+local PENDING_HEROES: { PendingHero } = {
+	{ Key = "saint_envoy", AwakenedKey = "saint_envoy_awakened", Element = "Light", Role = "DPS" },
+	{ Key = "shade_tamer", AwakenedKey = "shade_tamer_awakened", Element = "Dark", Role = "DPS" },
+}
+for _, pending in PENDING_HEROES do
+	registerSprite(pending.Key)
+	registerSprite(pending.AwakenedKey)
+end
+
 -- ---------------------------------------------------------------------
 -- Alias (stand-ins) — docs/PIVOT_SHONEN.md seção 2
 -- ---------------------------------------------------------------------
@@ -384,6 +409,26 @@ local function setAlias(key: string, spec: ImageSpec, withPortrait: boolean)
 end
 
 local function applyAliases()
+	-- Heróis Secret pendentes de arte: stand-in do papel com tinta suave do elemento (Light/Dark); o awakening
+	-- soma a aura dourada. Com id real em SPRITE_OVERRIDES, a arte própria tem prioridade.
+	for _, pending in PENDING_HEROES do
+		local catalogHero = HeroCatalog.ById[pending.Key]
+		local element = if catalogHero ~= nil then catalogHero.Element else pending.Element
+		local role = if catalogHero ~= nil then catalogHero.Role else pending.Role
+		if sprites[pending.Key].Image == "" then
+			local spec = cloneSpec(sprites[heroStandInKey(role, element)])
+			spec.TintHex = ELEMENT_SOFT_TINT[element]
+			setAlias(pending.Key, spec, true)
+		elseif portraits[pending.Key].Image == "" then
+			portraits[pending.Key] = portraitOf(sprites[pending.Key])
+		end
+		if sprites[pending.AwakenedKey].Image == "" then
+			local spec = cloneSpec(sprites[pending.Key])
+			spec.Aura = true
+			sprites[pending.AwakenedKey] = spec
+			portraits[pending.AwakenedKey] = portraitOf(spec)
+		end
+	end
 	-- Heróis
 	for _, id in HeroCatalog.Order do
 		local def = HeroCatalog.ById[id]
@@ -399,10 +444,15 @@ local function applyAliases()
 	for _, id in AwakeningCatalog.Order do
 		local def = AwakeningCatalog.ById[id]
 		local baseHero = HeroCatalog.ById[def.HeroId]
-		local spec = cloneSpec(sprites[baseHero.SpriteKey])
-		spec.Aura = true
-		sprites[def.SpriteKey] = spec
-		portraits[def.SpriteKey] = portraitOf(spec)
+		local ownArt = SPRITE_OVERRIDES[def.SpriteKey]
+		if ownArt == nil or ownArt.Image == "" then
+			local spec = cloneSpec(sprites[baseHero.SpriteKey])
+			spec.Aura = true
+			sprites[def.SpriteKey] = spec
+			portraits[def.SpriteKey] = portraitOf(spec)
+		elseif portraits[def.SpriteKey].Image == "" then
+			portraits[def.SpriteKey] = portraitOf(sprites[def.SpriteKey])
+		end
 	end
 	-- Inimigos
 	local minionArt = sprites[MINION_KEY]

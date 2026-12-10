@@ -42,6 +42,20 @@ local actions: { [string]: (argument: any) -> any } = {
 		end
 		return true
 	end,
+	Energies = function()
+		local battle = StateController.GetBattle()
+		if battle == nil then
+			return "sem batalha"
+		end
+		local parts = {}
+		for slot = 1, 4 do
+			local hero = battle.Combatants[slot]
+			if hero ~= nil then
+				table.insert(parts, `{slot}:{hero.Snapshot.DefId} e={hero.Energy} hp={hero.Hp}`)
+			end
+		end
+		return table.concat(parts, " | ")
+	end,
 	Phase = function()
 		local battle = StateController.GetBattle()
 		return if battle ~= nil then battle.Phase else "Lobby"

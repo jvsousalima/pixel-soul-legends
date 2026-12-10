@@ -14,6 +14,8 @@
 	  cut-ins, nunca morte, onda, interrupção, telegraph e fim.
 	- Hit flash vermelho (sem silhueta branca). Hitstop só visual (relógio de animação parado).
 	- Uma única função presa ao RenderStep (nenhuma conexão de laço extra); Trove para tudo que conecta.
+	- Fase 3.5: ataque básico por estilo (Melee/Ranged/Heavy/Support), Ultimates por estilo e cut-in duplo da
+	  Ultimate Combinada. A coreografia é só visual (StageFx + StageFxPlan): HP/UI seguem os eventos, nunca esperam.
 ]]
 
 local Players = game:GetService("Players")
@@ -33,6 +35,10 @@ local AwakeningCatalog = require("@game/ReplicatedStorage/Shared/Constants/Awake
 local PetCatalog = require("@game/ReplicatedStorage/Shared/Constants/PetCatalog")
 local EnemyCatalog = require("@game/ReplicatedStorage/Shared/Constants/EnemyCatalog")
 local Types = require("@game/ReplicatedStorage/Shared/Types")
+local StageFx = require("./StageFx")
+local StageFxPlan = require("./StageFxPlan")
+local CombatStyleCatalog = require("@game/ReplicatedStorage/Shared/Constants/CombatStyleCatalog")
+local DuoCatalog = require("@game/ReplicatedStorage/Shared/Constants/DuoCatalog")
 
 type Snapshot = Types.CombatantSnapshot
 type SpriteHandle = ClientTypes.SpriteHandle
@@ -57,7 +63,6 @@ local BACKLOG_LIMIT = 40
 local HITSTOP_CRIT = 0.06
 local HITSTOP_INTERRUPT = 0.2
 local MAX_STATUS_ICONS = 4
-local CUTIN_SECONDS = 1.15
 local BACKDROP_ASPECT = 16 / 9
 local BACKDROP_BOTTOM_MARGIN = 0.03 -- fração da altura além da borda inferior (tremor)
 local PARALLAX_FRACTION = 0.012
@@ -113,7 +118,7 @@ local STATUS_PRIORITY: { string } = {
 -- Tipos
 -- =====================================================================
 
-type Anim = { T0: number, Dir: number, Power: number }
+type Anim = { T0: number, Dir: number, Power: number, Style: string?, Dur: number? }
 
 type Unit = {
 	Slot: number,
@@ -155,6 +160,8 @@ type Unit = {
 	FlashDuration: number,
 	FlashPeak: number,
 	NumCount: number,
+	AttackStyle: StageFxPlan.AttackStyle,
+	Ghosts: StageFx.GhostSet?,
 	Cheer: number?,
 	ChargeT0: number?,
 	ChargeDuration: number,
@@ -185,6 +192,7 @@ type SlashItem = {
 	Size: number,
 	Rotation: number,
 	Mirror: boolean,
+	Tint: Color3,
 }
 
 type BurstItem = {
@@ -210,6 +218,8 @@ type Ember = {
 
 type CutIn = {
 	T0: number,
+	Duration: number,
+	Duo: boolean,
 	Band: Frame,
 	Strip: Frame,
 	Portrait: SpriteHandle,
@@ -217,6 +227,15 @@ type CutIn = {
 	Title: TextLabel,
 	Sub: TextLabel,
 	Lines: { Frame },
+	-- Só na combinada (cut-in duplo): segunda faixa, segundo retrato e segundo nome.
+	Strip2: Frame?,
+	Portrait2: SpriteHandle?,
+	PortraitHolder2: Frame?,
+	Sub2: TextLabel?,
+	Lines2: { Frame },
+	Layout: StageFxPlan.DuoLayout?,
+	LayoutW: number,
+	LayoutH: number,
 }
 
 -- =====================================================================
@@ -270,6 +289,7 @@ local flashT0 = -10.0
 local stageClock = 0.0
 
 local skillNames: { [string]: string } = {}
+local skillDefs: { [string]: Types.SkillDef } = {}
 local skillNamesBuilt = false
 
 -- =====================================================================
@@ -393,30 +413,57 @@ local function newText(parent: Instance, name: string, font: Enum.Font, color: C
 	return label
 end
 
-local function skillNameOf(skillId: string): string
-	if not skillNamesBuilt then
-		skillNamesBuilt = true
-		for _, id in HeroCatalog.Order do
-			local def = HeroCatalog.ById[id]
-			skillNames[def.Ultimate.Id] = def.Ultimate.Name
-		end
-		for _, id in AwakeningCatalog.Order do
-			local ultimate = AwakeningCatalog.ById[id].Ultimate
-			if ultimate ~= nil then
-				skillNames[ultimate.Id] = ultimate.Name
-			end
-		end
-		for _, id in EnemyCatalog.Order do
-			local def = EnemyCatalog.ById[id]
-			if def.Ultimate ~= nil then
-				skillNames[def.Ultimate.Id] = def.Ultimate.Name
-			end
-			if def.TelegraphSkill ~= nil then
-				skillNames[def.TelegraphSkill.Id] = def.TelegraphSkill.Name
-			end
+local function buildSkillTables()
+	if skillNamesBuilt then
+		return
+	end
+	skillNamesBuilt = true
+	local function register(skill: Types.SkillDef)
+		skillNames[skill.Id] = skill.Name
+		skillDefs[skill.Id] = skill
+	end
+	for _, id in HeroCatalog.Order do
+		register(HeroCatalog.ById[id].Ultimate)
+	end
+	for _, id in AwakeningCatalog.Order do
+		local ultimate = AwakeningCatalog.ById[id].Ultimate
+		if ultimate ~= nil then
+			register(ultimate)
 		end
 	end
+	for _, id in EnemyCatalog.Order do
+		local def = EnemyCatalog.ById[id]
+		if def.Ultimate ~= nil then
+			register(def.Ultimate)
+		end
+		if def.TelegraphSkill ~= nil then
+			register(def.TelegraphSkill)
+		end
+	end
+end
+
+local function skillNameOf(skillId: string): string
+	buildSkillTables()
 	return skillNames[skillId] or "ULTIMATE"
+end
+
+-- Estilo da Ultimate: catálogo (por SkillId/alvo da skill); desconhecido cai no padrão do StageFxPlan.
+local function ultimateStyleOf(skillId: string, isBoss: boolean): string
+	buildSkillTables()
+	local ok, style = pcall(CombatStyleCatalog.GetUltimateStyle, skillId, skillDefs[skillId])
+	return StageFxPlan.ResolveUltimateStyle(if ok then style else nil, isBoss)
+end
+
+local function attackStyleOf(snapshot: Snapshot, isAlly: boolean, isPet: boolean): StageFxPlan.AttackStyle
+	local ok, style: string? = pcall(function(): string
+		if isPet then
+			return CombatStyleCatalog.GetPetAttackStyle(snapshot.DefId)
+		elseif isAlly then
+			return CombatStyleCatalog.GetAttackStyle(snapshot.DefId)
+		end
+		return CombatStyleCatalog.GetEnemyAttackStyle(snapshot.DefId)
+	end)
+	return StageFxPlan.ResolveAttackStyle(if ok then style else nil, isPet, snapshot.IsBoss)
 end
 
 local function nameOf(defId: string): string
@@ -558,6 +605,10 @@ local function buildStage()
 	local emberLayer = newFrame(root, "Embers", COLOR_WHITE, 1)
 	emberLayer.Size = UDim2.fromScale(1, 1)
 	emberLayer.ZIndex = 3
+	-- Atrás das unidades: escurecimento das Ultimates e linhas de velocidade.
+	local fxBack = newFrame(root, "FxBack", COLOR_WHITE, 1)
+	fxBack.Size = UDim2.fromScale(1, 1)
+	fxBack.ZIndex = 3
 
 	local shadows = newFrame(root, "Shadows", COLOR_WHITE, 1)
 	local unitsFrame = newFrame(root, "Units", COLOR_WHITE, 1)
@@ -579,6 +630,8 @@ local function buildStage()
 	telegraphAura = aura
 
 	buildPools(emberLayer, fxFrame)
+	StageFx.Init({ Front = fxFrame, Back = fxBack })
+	stageTrove:Add(StageFx.Destroy)
 
 	-- Camada de avisos (não treme com o palco): onda, BREAK!, cut-in e flash.
 	local top = newFrame(screen, "Overlay", COLOR_WHITE, 1)
@@ -687,6 +740,10 @@ local function releaseUnit(slot: number)
 	end
 	units[slot] = nil
 	unit.Sprite:Destroy()
+	if unit.Ghosts ~= nil then
+		StageFx.DestroyGhostSet(unit.Ghosts)
+		unit.Ghosts = nil
+	end
 	if unit.Exclaim ~= nil then
 		unit.Exclaim:Destroy()
 	end
@@ -767,6 +824,8 @@ local function createUnit(snapshot: Snapshot, pose: Pose, enterDelay: number?, i
 		FlashDuration = 0.2,
 		FlashPeak = 0.7,
 		NumCount = 0,
+		AttackStyle = attackStyleOf(snapshot, isAlly, isPet),
+		Ghosts = nil,
 		Cheer = nil,
 		ChargeT0 = nil,
 		ChargeDuration = 1,
@@ -874,7 +933,16 @@ local function unitCenter(unit: Unit): (number, number)
 	return unit.Pose.X * screenW, unit.Pose.Foot * screenH - size * 0.42
 end
 
-local function spawnSlash(x: number, y: number, size: number, mirror: boolean)
+-- Tinta do corte: a arte é azul-ciano; elementos diferentes de Água recebem a cor do elemento clareada
+-- (a multiplicação escurece os azuis profundos, por isso o branco misturado).
+local function slashTint(element: string): Color3
+	if not StageFxPlan.VfxNeedsTint("anime_slash", element) then
+		return COLOR_WHITE
+	end
+	return effectColor(element):Lerp(COLOR_WHITE, 0.4)
+end
+
+local function spawnSlash(x: number, y: number, size: number, mirror: boolean, tint: Color3?)
 	local spec = AssetRegistry.GetVfx("anime_slash")
 	if spec == nil or spec.Image == "" then
 		return
@@ -883,6 +951,7 @@ local function spawnSlash(x: number, y: number, size: number, mirror: boolean)
 		if not label.Visible then
 			label.Visible = true
 			label.ImageTransparency = 0
+			label.ImageColor3 = tint or COLOR_WHITE
 			table.insert(activeSlashes, {
 				Label = label,
 				T0 = os.clock(),
@@ -892,6 +961,7 @@ local function spawnSlash(x: number, y: number, size: number, mirror: boolean)
 				Size = size,
 				Rotation = (rng:NextNumber() - 0.5) * 30,
 				Mirror = mirror,
+				Tint = tint or COLOR_WHITE,
 			})
 			return
 		end
@@ -1048,12 +1118,20 @@ local function destroyCutIn()
 	end
 	cutIn = nil
 	active.Portrait:Destroy()
+	if active.Portrait2 ~= nil then
+		active.Portrait2:Destroy()
+	end
 	active.Band:Destroy()
 end
 
-local function startCutIn(unit: Unit, skillId: string)
+local function startCutIn(unit: Unit, skillId: string, seconds: number)
 	local layer = overlay
 	if layer == nil then
+		return
+	end
+	-- A combinada tem prioridade: enquanto o cut-in duplo está na tela, a Ultimate solo só toca o VFX.
+	local current = cutIn
+	if current ~= nil and current.Duo then
 		return
 	end
 	destroyCutIn()
@@ -1106,6 +1184,8 @@ local function startCutIn(unit: Unit, skillId: string)
 
 	cutIn = {
 		T0 = os.clock(),
+		Duration = seconds,
+		Duo = false,
 		Band = band,
 		Strip = strip,
 		Portrait = portrait,
@@ -1113,9 +1193,185 @@ local function startCutIn(unit: Unit, skillId: string)
 		Title = title,
 		Sub = sub,
 		Lines = lines,
+		Strip2 = nil,
+		Portrait2 = nil,
+		PortraitHolder2 = nil,
+		Sub2 = nil,
+		Lines2 = {},
+		Layout = nil,
+		LayoutW = 0,
+		LayoutH = 0,
 	}
 	-- Guarda a faixa na posição inicial (fora da tela) até o primeiro quadro.
 	strip.Size = UDim2.fromScale(1, 0)
+end
+
+-- Cut-in duplo da Ultimate Combinada (split-screen): faixa A entra pela esquerda com o retrato de quem aciona,
+-- faixa B pela direita com o do parceiro; o nome da técnica fica no centro. Um único cut-in por evento.
+local function startDuoCutIn(source: Unit, partner: Unit?, techniqueName: string, profile: StageFxPlan.Profile)
+	local layer = overlay
+	if layer == nil then
+		return
+	end
+	destroyCutIn()
+	local other = partner or source
+	local colorA = effectColor(source.Element)
+	local colorB = effectColor(other.Element)
+	local band = Instance.new("Frame")
+	band.Name = "DuoCutIn"
+	band.BackgroundTransparency = 1
+	band.Size = UDim2.fromScale(1, 1)
+	band.ZIndex = 5
+	band.Active = false
+	band.Parent = layer
+
+	local function buildStrip(name: string, color: Color3): (Frame, { Frame })
+		local strip = newFrame(band, name, COLOR_INK, 0.3)
+		strip.ZIndex = 5
+		local topLine = newFrame(strip, "TopLine", color, 0)
+		topLine.Size = UDim2.fromScale(1, 0.05)
+		local bottomLine = newFrame(strip, "BottomLine", color, 0)
+		bottomLine.AnchorPoint = Vector2.new(0, 1)
+		bottomLine.Position = UDim2.fromScale(0, 1)
+		bottomLine.Size = UDim2.fromScale(1, 0.05)
+		local streaks: { Frame } = {}
+		if profile.Tier == "Full" then
+			for index = 1, 4 do
+				local line = newFrame(strip, `Speed{index}`, color:Lerp(COLOR_WHITE, 0.4), 0.65)
+				line.AnchorPoint = Vector2.new(0, 0.5)
+				line.Size = UDim2.fromScale(0.22, 0.014)
+				line.Position = UDim2.fromScale(0, 0.15 + index * 0.17)
+				streaks[index] = line
+			end
+		end
+		return strip, streaks
+	end
+	local stripA, linesA = buildStrip("StripA", colorA)
+	local stripB, linesB = buildStrip("StripB", colorB)
+	stripA.AnchorPoint = Vector2.new(0, 0)
+	stripB.AnchorPoint = Vector2.new(0, 0)
+
+	local function buildPortrait(unit: Unit): (Frame, SpriteHandle)
+		local holder = Instance.new("Frame")
+		holder.Name = "PortraitHolder"
+		holder.BackgroundTransparency = 1
+		holder.AnchorPoint = Vector2.new(0.5, 1)
+		holder.Active = false
+		holder.ZIndex = 7
+		holder.Parent = band
+		return holder, SpriteRenderer.CreatePortrait(holder, unit.DefId, { Awakened = unit.Source.IsAwakened })
+	end
+	local holderA, portraitA = buildPortrait(source)
+	local holderB, portraitB = buildPortrait(other)
+
+	local title = newText(band, "TechniqueName", Enum.Font.GothamBlack, COLOR_GOLD)
+	title.AnchorPoint = Vector2.new(0.5, 0.5)
+	title.TextScaled = true
+	title.Text = string.upper(techniqueName)
+	title.ZIndex = 8
+	local subA = newText(band, "HeroNameA", Enum.Font.GothamBold, COLOR_IVORY)
+	subA.TextXAlignment = Enum.TextXAlignment.Left
+	subA.AnchorPoint = Vector2.new(0, 0.5)
+	subA.Text = nameOf(source.DefId)
+	subA.ZIndex = 8
+	local subB = newText(band, "HeroNameB", Enum.Font.GothamBold, COLOR_IVORY)
+	subB.TextXAlignment = Enum.TextXAlignment.Right
+	subB.AnchorPoint = Vector2.new(1, 0.5)
+	subB.Text = nameOf(other.DefId)
+	subB.ZIndex = 8
+
+	cutIn = {
+		T0 = os.clock(),
+		Duration = profile.DuoCutInSeconds,
+		Duo = true,
+		Band = band,
+		Strip = stripA,
+		Portrait = portraitA,
+		PortraitHolder = holderA,
+		Title = title,
+		Sub = subA,
+		Lines = linesA,
+		Strip2 = stripB,
+		Portrait2 = portraitB,
+		PortraitHolder2 = holderB,
+		Sub2 = subB,
+		Lines2 = linesB,
+		Layout = nil,
+		LayoutW = 0,
+		LayoutH = 0,
+	}
+	stripA.Size = UDim2.fromScale(1, 0)
+	stripB.Size = UDim2.fromScale(1, 0)
+end
+
+local function updateDuoCutIn(active: CutIn, p: number)
+	local stripB = active.Strip2
+	local holderB = active.PortraitHolder2
+	local subB = active.Sub2
+	if stripB == nil or holderB == nil or subB == nil then
+		destroyCutIn()
+		return
+	end
+	local layout = active.Layout
+	if layout == nil or active.LayoutW ~= screenW or active.LayoutH ~= screenH then
+		layout = StageFxPlan.DuoLayout(
+			screenW,
+			screenH,
+			WorldLayout.Stage.LeftBar,
+			WorldLayout.Stage.TopHud,
+			WorldLayout.Stage.BottomHud
+		)
+		active.Layout = layout
+		active.LayoutW, active.LayoutH = screenW, screenH
+	end
+	local placed = layout :: StageFxPlan.DuoLayout
+	local inP = easeOutCubic(math.min(1, p / 0.16))
+	local portraitIn = easeOutCubic(math.min(1, p / 0.22))
+	local outP = if p > 0.8 then easeInCubic((p - 0.8) / 0.2) else 0
+	local fade = 0.3 + outP * 0.7
+
+	setSz(active.Strip, screenW, placed.BandHeight)
+	setPos(active.Strip, -(1 - inP) * screenW - outP * screenW * 0.5, placed.BandAY)
+	active.Strip.BackgroundTransparency = fade
+	setSz(stripB, screenW, placed.BandHeight)
+	setPos(stripB, (1 - inP) * screenW + outP * screenW * 0.5, placed.BandBY)
+	stripB.BackgroundTransparency = fade
+
+	setSz(active.PortraitHolder, placed.PortraitSize, placed.PortraitSize)
+	setPos(
+		active.PortraitHolder,
+		placed.PortraitAX - (1 - portraitIn) * screenW * 0.7 - outP * screenW * 0.5,
+		placed.PortraitABottom
+	)
+	setSz(holderB, placed.PortraitSize, placed.PortraitSize)
+	setPos(holderB, placed.PortraitBX + (1 - portraitIn) * screenW * 0.7 + outP * screenW * 0.5, placed.PortraitBBottom)
+
+	local nameIn = (1 - easeOutCubic(math.min(1, math.max(0, p - 0.06) / 0.2))) * screenW * 0.5
+	setTextSize(active.Sub, placed.NameSize)
+	setSz(active.Sub, placed.NameWidth, placed.NameSize * 1.5)
+	setPos(active.Sub, placed.NameAX - nameIn - outP * screenW * 0.5, placed.NameAY)
+	setTextSize(subB, placed.NameSize)
+	setSz(subB, placed.NameWidth, placed.NameSize * 1.5)
+	setPos(subB, placed.NameBX + nameIn + outP * screenW * 0.5, placed.NameBY)
+
+	-- Nome da técnica: estoura grande e assenta (largura fixa, TextScaled).
+	local pop = 1 + 0.6 * math.max(0, 1 - p * 7)
+	local titleHeight = placed.TitleSize * 1.35 * pop
+	setSz(active.Title, placed.TitleWidth * pop, titleHeight)
+	setPos(active.Title, placed.TitleX, placed.TitleY)
+	local titleFade = math.max(if p < 0.08 then 1 - p / 0.08 else 0, outP)
+	active.Title.TextTransparency = titleFade
+	active.Title.TextStrokeTransparency = titleFade
+	for _, text in { active.Sub, subB } do
+		text.TextTransparency = outP
+		text.TextStrokeTransparency = outP
+	end
+	for index, line in active.Lines do
+		line.Position = UDim2.fromScale(((p * 3 + index * 0.37) % 1) * 1.3 - 0.25, 0.15 + index * 0.17)
+	end
+	for index, line in active.Lines2 do
+		line.Position = UDim2.fromScale(1.05 - ((p * 3 + index * 0.41) % 1) * 1.3, 0.15 + index * 0.17)
+	end
 end
 
 local function updateCutIn(now: number)
@@ -1123,9 +1379,13 @@ local function updateCutIn(now: number)
 	if active == nil then
 		return
 	end
-	local p = (now - active.T0) / CUTIN_SECONDS
+	local p = (now - active.T0) / active.Duration
 	if p >= 1 then
 		destroyCutIn()
+		return
+	end
+	if active.Duo then
+		updateDuoCutIn(active, p)
 		return
 	end
 	local strip = active.Strip
@@ -1332,13 +1592,34 @@ local function updateUnit(unit: Unit, now: number, real: number, dt: number)
 
 	local attack = unit.Attack
 	if attack ~= nil then
-		local p = (now - attack.T0) / 0.36
+		local p = (now - attack.T0) / (attack.Dur or 0.36)
+		local style = attack.Style
 		if p >= 1 then
 			unit.Attack = nil
 		elseif p > 0 then
-			local curve = if p < 0.3 then (p / 0.3) ^ 2 else 1 - (p - 0.3) / 0.7
-			dx += attack.Dir * attack.Power * screenW * curve
-			scale += 0.06 * curve
+			if style == "Melee" or style == "Dash" then
+				local curve = if style == "Dash" then StageFxPlan.DashCurve(p) else StageFxPlan.MeleeCurve(p)
+				dx += attack.Dir * attack.Power * screenW * curve
+				scale += 0.08 * curve
+			elseif style == "Ranged" then
+				local back, lean, squash = StageFxPlan.RangedPose(p)
+				dx += -sign * back * 0.05 * size
+				rotation += sign * lean
+				scale += squash
+			elseif style == "Heavy" then
+				local height, forward, land = StageFxPlan.HeavyPose(p)
+				dx += attack.Dir * attack.Power * screenW * forward
+				dy -= (if unit.IsBoss then 0.14 else 0.28) * size * height
+				scale += land
+			elseif style == "Support" then
+				local float = StageFxPlan.SupportPose(p)
+				dy -= 0.1 * size * float
+				scale += 0.05 * float
+			else
+				local curve = if p < 0.3 then (p / 0.3) ^ 2 else 1 - (p - 0.3) / 0.7
+				dx += attack.Dir * attack.Power * screenW * curve
+				scale += 0.06 * curve
+			end
 		end
 	end
 
@@ -1537,15 +1818,94 @@ local function stopCharging(unit: Unit)
 	unit.FlashApplied = 0
 end
 
-local function handleAttack(source: Unit?, target: Unit?, damage: number, isCrit: boolean, effectiveness: number)
-	local fast = skipEffects()
-	if target == nil then
+-- =====================================================================
+-- Coreografias (Fase 3.5): ataque por estilo, Ultimates e combinada. Só visual: HP/UI seguem os eventos.
+-- =====================================================================
+
+type Palette = { Color: Color3, Element: string, Vfx: string }
+
+local MAX_GHOSTS = 3
+
+-- Duração de efeito encurtada pela velocidade da batalha.
+local function ft(seconds: number): number
+	return StageFxPlan.FxTime(seconds, battleSpeed())
+end
+
+local function groundOf(unit: Unit): (number, number)
+	return unit.Pose.X * screenW, unit.Pose.Foot * screenH
+end
+
+-- Frente do corpo do atacante (de onde saem projéteis e pulsos).
+local function muzzleOf(unit: Unit): (number, number)
+	local cx, cy = unitCenter(unit)
+	local size = unitSize(unit)
+	return cx + (if unit.IsAlly then 1 else -1) * size * 0.3, cy - size * 0.05
+end
+
+local function makePalette(element: string, color: Color3?): Palette
+	return { Color = color or effectColor(element), Element = element, Vfx = StageFxPlan.ElementVfxKey(element) }
+end
+
+-- Tinta clara do elemento quando a arte do VFX não nasce naquela cor.
+local function vfxTint(vfxKey: string, entry: Palette): Color3?
+	if StageFxPlan.VfxNeedsTint(vfxKey, entry.Element) then
+		return entry.Color:Lerp(COLOR_WHITE, 0.4)
+	end
+	return nil
+end
+
+local function ensureGhosts(unit: Unit): StageFx.GhostSet?
+	local existing = unit.Ghosts
+	if existing ~= nil then
+		return existing
+	end
+	local parent = unitLayer
+	if parent == nil then
+		return nil
+	end
+	local set = StageFx.NewGhostSet(parent, unit.DefId, {
+		Awakened = unit.Source.IsAwakened,
+		Shiny = unit.Source.IsShiny,
+		Facing = if unit.IsAlly then "Right" else "Left",
+	}, effectColor(unit.Element), MAX_GHOSTS)
+	unit.Ghosts = set
+	return set
+end
+
+-- Rastros do avanço: cópias coloridas deixadas ao longo da ida (`powerFraction` = deslocamento final em fração da largura).
+local function playAfterimages(unit: Unit, powerFraction: number, count: number)
+	local set = ensureGhosts(unit)
+	if set == nil then
 		return
 	end
-	if source ~= nil and not source.Dead then
-		local distance = (target.Pose.X - source.Pose.X) * 0.32
-		source.Attack = { T0 = animClock, Dir = 1, Power = distance }
+	local size = unitSize(unit)
+	local baseX = unit.Pose.X * screenW
+	local bottom = unit.Pose.Foot * screenH + WorldLayout.Stage.FootMargin * size
+	local zIndex = unit.Root.ZIndex - 1
+	for _, step in StageFxPlan.AfterimageSchedule(count, ft(StageFxPlan.MeleeSeconds)) do
+		local x = baseX + powerFraction * screenW * step.Fraction
+		StageFx.Schedule(step.Delay, function()
+			StageFx.PlayGhost(set, x, bottom, size, zIndex, ft(0.22))
+		end)
 	end
+end
+
+local function targetUnits(slots: { number }, limit: number): { Unit }
+	local list: { Unit } = {}
+	for _, slot in slots do
+		local unit = units[slot]
+		if unit ~= nil then
+			table.insert(list, unit)
+			if #list >= limit then
+				break
+			end
+		end
+	end
+	return list
+end
+
+-- Reação do alvo ao golpe: knockback, flash, som e marca de impacto (corte tingido ou estouro de cor).
+local function playImpact(target: Unit, isCrit: boolean, element: string, kind: string, fast: boolean)
 	target.Hit = { T0 = animClock, Dir = 1, Power = if isCrit then 0.2 else 0.1 }
 	-- Flash vermelho curto com intervalo mínimo por alvo (hits em sequência não ficam chapados).
 	if isCrit then
@@ -1553,7 +1913,48 @@ local function handleAttack(source: Unit?, target: Unit?, damage: number, isCrit
 	elseif animClock - target.FlashT0 > 0.2 then
 		startFlash(target, 0.08, 0.7)
 	end
+	AudioController.PlaySfx(if isCrit then "Crit" else "Hit")
+	if (not fast or isCrit) and StageFx.CanSpend(1, isCrit) then
+		StageFx.Spend(1)
+		local cx, cy = unitCenter(target)
+		if kind == "Slash" then
+			-- Arco azul: nativo para golpes dos aliados (alvo à direita), espelhado nos golpes dos inimigos.
+			spawnSlash(
+				cx,
+				cy,
+				screenH * (if target.IsBoss then 0.5 else 0.38) * (if isCrit then 1.2 else 1),
+				target.IsAlly,
+				slashTint(element)
+			)
+		else
+			spawnBurst(cx, cy, effectColor(element), screenH * (if isCrit then 0.3 else 0.22), 0.32)
+		end
+	end
+	if isCrit and not fast then
+		hitstopUntil = math.max(hitstopUntil, os.clock() + HITSTOP_CRIT)
+		CameraController.Shake(0.22)
+	end
+end
 
+-- Executa a reação já ou depois de `delay` (só se o alvo ainda é a mesma unidade em cena).
+local function impactAfter(delay: number, target: Unit, isCrit: boolean, element: string, kind: string, fast: boolean)
+	if delay <= 0.01 then
+		playImpact(target, isCrit, element, kind, fast)
+		return
+	end
+	StageFx.Schedule(delay, function()
+		if units[target.Slot] == target then
+			playImpact(target, isCrit, element, kind, fast)
+		end
+	end)
+end
+
+local function handleAttack(source: Unit?, target: Unit?, damage: number, isCrit: boolean, effectiveness: number)
+	local fast = skipEffects()
+	if target == nil then
+		return
+	end
+	-- Números e dano em tela: imediatos (a informação nunca espera a coreografia).
 	local x, y = numberAnchor(target)
 	local color = if target.IsAlly then COLOR_DAMAGE_ALLY else COLOR_WHITE
 	local scale = 1.0
@@ -1573,29 +1974,352 @@ local function handleAttack(source: Unit?, target: Unit?, damage: number, isCrit
 	end
 	spawnNumber(text, x, y, color, scale, false, if isCrit then 1.0 else 0.8)
 
-	AudioController.PlaySfx(if isCrit then "Crit" else "Hit")
-	if not fast or isCrit then
-		local cx, cy = unitCenter(target)
-		-- Arco azul: nativo para golpes dos aliados (alvo à direita), espelhado nos golpes dos inimigos.
-		spawnSlash(cx, cy, screenH * (if target.IsBoss then 0.5 else 0.38) * (if isCrit then 1.2 else 1), target.IsAlly)
+	local element = if source ~= nil then source.Element else target.Element
+	if source == nil or source.Dead then
+		impactAfter(0, target, isCrit, element, "Slash", fast)
+		return
 	end
-	if isCrit and not fast then
-		hitstopUntil = math.max(hitstopUntil, os.clock() + HITSTOP_CRIT)
-		CameraController.Shake(0.22)
+
+	local backlog = (#queue - queueHead) > BACKLOG_LIMIT
+	local speed = battleSpeed()
+	local profile = StageFx.GetProfile(speed)
+	local vfx = profile.Tier ~= "Minimal" and not backlog
+	local distance = target.Pose.X - source.Pose.X -- fração da largura, com sinal
+	local style = source.AttackStyle
+	local tx, ty = unitCenter(target)
+
+	if style == "Melee" then
+		local power = distance * 0.55
+		source.Attack = { T0 = animClock, Dir = 1, Power = power, Style = "Melee", Dur = ft(StageFxPlan.MeleeSeconds) }
+		if vfx then
+			playAfterimages(source, power, profile.Afterimages)
+		end
+		impactAfter(
+			if vfx then ft(StageFxPlan.MeleeSeconds * StageFxPlan.MeleeImpactFraction) else 0,
+			target,
+			isCrit,
+			element,
+			"Slash",
+			fast
+		)
+	elseif style == "Ranged" then
+		local duration = ft(StageFxPlan.RangedSeconds)
+		source.Attack = { T0 = animClock, Dir = 1, Power = 0, Style = "Ranged", Dur = duration }
+		if not vfx then
+			impactAfter(duration * StageFxPlan.RangedFireFraction, target, isCrit, element, "Burst", fast)
+		else
+			local mx, my = muzzleOf(source)
+			local shotColor = effectColor(element)
+			StageFx.Schedule(duration * StageFxPlan.RangedFireFraction, function()
+				local function arrive()
+					if units[target.Slot] == target then
+						playImpact(target, isCrit, element, "Burst", false)
+					end
+				end
+				if StageFxPlan.UsesBeam(element) then
+					StageFx.LightningBeam(mx, my, tx, ty, ft(0.26), isCrit)
+					arrive()
+				elseif
+					not StageFx.Projectile(
+						mx,
+						my,
+						tx,
+						ty,
+						shotColor,
+						StageFxPlan.TravelSeconds(math.abs(tx - mx), screenW, speed),
+						arrive
+					)
+				then
+					arrive()
+				end
+			end)
+		end
+	elseif style == "Heavy" then
+		local duration = ft(StageFxPlan.HeavySeconds)
+		local power = distance * 0.3
+		source.Attack = { T0 = animClock, Dir = 1, Power = power, Style = "Heavy", Dur = duration }
+		if backlog then
+			impactAfter(0, target, isCrit, element, "Slash", fast)
+		else
+			local landX = source.Pose.X * screenW + power * screenW
+			local landY = source.Pose.Foot * screenH
+			local width = unitSize(source) * (if source.IsBoss then 1.5 else 1.1)
+			local isBoss = source.IsBoss
+			StageFx.Schedule(duration * StageFxPlan.HeavyLandFraction, function()
+				if vfx then
+					StageFx.Shockwave(landX, landY, width, effectColor(element), ft(0.4))
+				end
+				CameraController.Shake(if isBoss then 0.3 else 0.18)
+				if units[target.Slot] == target then
+					playImpact(target, isCrit, element, "Slash", fast)
+				end
+			end)
+		end
+	else
+		source.Attack = { T0 = animClock, Dir = 1, Power = 0, Style = "Support", Dur = ft(StageFxPlan.SupportSeconds) }
+		if vfx and profile.SecondaryVfx then
+			local mx, my = muzzleOf(source)
+			StageFx.PulseBeam(mx, my, tx, ty, effectColor(element), ft(0.2))
+		end
+		impactAfter(if vfx then ft(0.08) else 0, target, isCrit, element, "Burst", fast)
 	end
 end
 
-local function handleHeal(target: Unit?, amount: number)
+local function handleHeal(source: Unit?, target: Unit?, amount: number)
 	if target == nil then
 		return
 	end
 	local x, y = numberAnchor(target)
 	spawnNumber("+" .. formatDamage(amount), x, y, COLOR_HEAL, 1.0, false, 0.9)
 	AudioController.PlaySfx("Heal")
-	if not skipEffects() then
-		local cx, cy = unitCenter(target)
-		spawnBurst(cx, cy, COLOR_HEAL, screenH * 0.26, 0.45)
+	if source ~= nil and not source.Dead then
+		source.Attack = { T0 = animClock, Dir = 1, Power = 0, Style = "Support", Dur = ft(StageFxPlan.SupportSeconds) }
 	end
+	if skipEffects() then
+		return
+	end
+	local profile = StageFx.GetProfile(battleSpeed())
+	local cx, cy = unitCenter(target)
+	local footX, footY = groundOf(target)
+	local size = unitSize(target)
+	spawnBurst(cx, cy, COLOR_HEAL, screenH * 0.22, 0.4)
+	StageFx.LightPillar(footX, footY, size * 0.34, size * 0.95, COLOR_HEAL, ft(0.7))
+	if profile.SecondaryVfx then
+		StageFx.Sparks(footX, footY - size * 0.15, COLOR_HEAL, 3, size * 0.7, rng)
+		if source ~= nil and source ~= target then
+			local mx, my = muzzleOf(source)
+			StageFx.PulseBeam(mx, my, cx, cy, COLOR_HEAL, ft(0.22))
+		end
+	end
+end
+
+-- Coreografia de uma Ultimate (solo ou combinada). `palette` tem 1 entrada (solo) ou 2 (duo: cores alternadas).
+local function ultimateFx(
+	style: string,
+	source: Unit,
+	targets: { Unit },
+	palette: { Palette },
+	profile: StageFxPlan.Profile,
+	duo: boolean
+)
+	local plan = StageFxPlan.UltimatePlan(style)
+	local first = palette[1]
+	local second = palette[2] or first
+	local function pick(index: number): Palette
+		return if index % 2 == 1 then first else second
+	end
+
+	if profile.Dim then
+		StageFx.Dim(ft(0.9), 0.5)
+	end
+	if profile.Speedlines > 0 then
+		StageFx.Speedlines(first.Color, profile.Speedlines, ft(0.5), rng)
+	end
+
+	-- Centro do grupo de alvos (ou do conjurador, sem alvos).
+	local anchors: { Unit } = if #targets > 0 then targets else { source }
+	local sumX, sumBody, sumFoot, minX, maxX = 0.0, 0.0, 0.0, math.huge, -math.huge
+	for _, unit in anchors do
+		local cx, cy = unitCenter(unit)
+		sumX += cx
+		sumBody += cy
+		sumFoot += unit.Pose.Foot * screenH
+		minX = math.min(minX, cx)
+		maxX = math.max(maxX, cx)
+	end
+	local count = #anchors
+	local gx, gBody, gFoot = sumX / count, sumBody / count, sumFoot / count
+	local limit = math.min(#targets, profile.MaxTargetsWithVfx)
+
+	-- Cortes (MultiSlash e braços do X).
+	if plan.Slashes > 0 then
+		local perTarget = math.min(plan.Slashes, profile.SlashesPerTarget)
+		for index = 1, limit do
+			local unit = targets[index]
+			local ux, uy = unitCenter(unit)
+			for k = 1, perTarget do
+				local entry = pick(index + k)
+				local odd = k % 2 == 1
+				local angle = if odd then -38 else 38
+				StageFx.Schedule(ft(0.04 + 0.07 * (k - 1) + 0.03 * (index - 1)), function()
+					StageFx.Image({
+						Key = "anime_slash",
+						X = ux,
+						Y = uy,
+						Anchor = Vector2.new(0.5, 0.5),
+						Size0 = screenH * 0.3,
+						Size1 = screenH * 0.6,
+						Rotation0 = angle,
+						Rotation1 = angle,
+						Mirror = unit.IsAlly == odd,
+						Tint = vfxTint("anime_slash", entry),
+						Seconds = ft(0.34),
+						MotionSeconds = ft(0.14),
+						FadeStart = 0.5,
+					})
+				end)
+			end
+			-- Duo: o segundo efeito do parceiro entra como acento sobre o alvo.
+			if duo and second.Vfx ~= "anime_slash" then
+				local size = screenH * 0.55
+				StageFx.Schedule(ft(0.12 + 0.03 * (index - 1)), function()
+					local ax, ay, grounded = StageFxPlan.VfxAnchor(second.Vfx)
+					StageFx.Image({
+						Key = second.Vfx,
+						X = ux,
+						Y = if grounded then unit.Pose.Foot * screenH else uy,
+						Anchor = Vector2.new(ax, ay),
+						Size0 = size * 0.8,
+						Size1 = size,
+						Rotation0 = 0,
+						Rotation1 = 0,
+						Mirror = false,
+						Tint = vfxTint(second.Vfx, second),
+						Seconds = ft(0.5),
+						MotionSeconds = ft(0.2),
+					})
+				end)
+			end
+		end
+	end
+
+	-- Colunas: chuva (caem de cima) ou pilares (sobem dos pés).
+	if plan.Column ~= "None" then
+		local columnLimit = if style == "Strike" then 1 else limit
+		local columns: { { X: number, Foot: number, Body: number } } = {}
+		for index = 1, math.max(1, columnLimit) do
+			local unit = targets[index]
+			if unit ~= nil then
+				local ux, uy = unitCenter(unit)
+				table.insert(columns, { X = ux, Foot = unit.Pose.Foot * screenH, Body = uy })
+			elseif index == 1 then
+				table.insert(columns, { X = gx, Foot = gFoot, Body = gBody })
+			end
+		end
+		if style == "ElementRain" then
+			for _ = 1, profile.RainExtraColumns do
+				table.insert(columns, {
+					X = gx + (rng:NextNumber() - 0.5) * screenW * 0.3,
+					Foot = screenH * (WorldLayout.Stage.FootMin + rng:NextNumber() * 0.12),
+					Body = gBody,
+				})
+			end
+		end
+		local fall = plan.Column == "Fall"
+		for index, column in columns do
+			local entry = pick(index)
+			local size = screenH * (if style == "Strike" then 0.8 else 0.6)
+			local ax, ay, grounded = StageFxPlan.VfxAnchor(entry.Vfx)
+			local baseY = if grounded then column.Foot else column.Body
+			local rise = ft(0.16)
+			StageFx.Schedule(ft(0.05 + 0.06 * (index - 1)), function()
+				StageFx.Image({
+					Key = entry.Vfx,
+					X = column.X,
+					Y = if fall then baseY - screenH * 0.55 else baseY,
+					ToY = baseY,
+					Anchor = Vector2.new(ax, ay),
+					Size0 = if fall then size else size * 0.3,
+					Size1 = size,
+					Rotation0 = 0,
+					Rotation1 = 0,
+					Mirror = false,
+					Tint = vfxTint(entry.Vfx, entry),
+					Seconds = ft(0.65),
+					MotionSeconds = rise,
+					FadeStart = 0.55,
+					Easing = if fall then Enum.EasingDirection.In else Enum.EasingDirection.Out,
+				})
+				if plan.Shockwave and profile.SecondaryVfx then
+					StageFx.Schedule(if fall then rise else ft(0.05), function()
+						StageFx.Shockwave(column.X, column.Foot, size * 0.8, entry.Color, ft(0.45))
+						if fall then
+							spawnBurst(column.X, column.Body, entry.Color, screenH * 0.3, 0.4)
+						end
+					end)
+				end
+			end)
+		end
+	end
+
+	-- Domo: casco translúcido sobre o grupo + pilares de luz em cada aliado.
+	if plan.Dome then
+		local width = math.max(screenW * 0.22, maxX - minX + screenW * 0.2)
+		StageFx.Dome(gx, gBody, width, screenH * 0.46, first.Color, second.Color, ft(0.9))
+		for index = 1, limit do
+			local unit = targets[index]
+			local footX, footY = groundOf(unit)
+			local size = unitSize(unit)
+			StageFx.Schedule(ft(0.08 * index), function()
+				StageFx.LightPillar(
+					footX,
+					footY,
+					size * 0.34,
+					size * 0.95,
+					COLOR_HEAL:Lerp(pick(index).Color, 0.3),
+					ft(0.8)
+				)
+				if profile.SecondaryVfx then
+					StageFx.Sparks(footX, footY - size * 0.15, COLOR_HEAL, 3, size * 0.7, rng)
+				end
+			end)
+		end
+	end
+
+	-- XBurst: esfera escura com X no centro + dois cortes gigantes cruzados + onda de choque.
+	if plan.CenterBurst then
+		local size = screenH * 0.9
+		StageFx.Image({
+			Key = "eclipse_burst",
+			X = gx,
+			Y = gBody,
+			Anchor = Vector2.new(0.5, 0.5),
+			Size0 = size * 0.2,
+			Size1 = size,
+			Rotation0 = 0,
+			Rotation1 = 20,
+			Mirror = false,
+			Tint = vfxTint("eclipse_burst", first),
+			Seconds = ft(0.6),
+			MotionSeconds = ft(0.3),
+			FadeStart = 0.5,
+		})
+	end
+	if plan.Cross then
+		for index = 1, 2 do
+			local entry = pick(index)
+			StageFx.Schedule(ft(0.1 + 0.05 * (index - 1)), function()
+				StageFx.Image({
+					Key = "anime_slash",
+					X = gx,
+					Y = gBody,
+					Anchor = Vector2.new(0.5, 0.5),
+					Size0 = screenH * 0.5,
+					Size1 = screenH * 1.0,
+					Rotation0 = if index == 1 then -45 else 45,
+					Rotation1 = if index == 1 then -45 else 45,
+					Mirror = index == 2,
+					Tint = vfxTint("anime_slash", entry),
+					Seconds = ft(0.4),
+					MotionSeconds = ft(0.16),
+					FadeStart = 0.5,
+				})
+			end)
+		end
+	end
+	if plan.CenterBurst and profile.SecondaryVfx then
+		StageFx.Schedule(ft(0.12), function()
+			StageFx.Shockwave(gx, gFoot, screenH * 1.1, second.Color, ft(0.5))
+		end)
+	end
+
+	-- Hitstop e tremor no clímax da coreografia.
+	StageFx.Schedule(ft(0.12), function()
+		if plan.Hitstop > 0 and profile.Tier ~= "Minimal" then
+			hitstopUntil = math.max(hitstopUntil, os.clock() + plan.Hitstop)
+		end
+		CameraController.Shake(plan.Shake)
+	end)
 end
 
 local function handleUltimate(source: Unit?, skillId: string, targets: { number })
@@ -1608,32 +2332,117 @@ local function handleUltimate(source: Unit?, skillId: string, targets: { number 
 		stopCharging(source)
 		color = COLOR_RED
 	end
-	source.Ult = { T0 = animClock, Dir = 1, Power = 0 }
+	local backlog = (#queue - queueHead) > BACKLOG_LIMIT
+	local profile = StageFx.GetProfile(battleSpeed())
+	local style = ultimateStyleOf(skillId, source.IsBoss)
+	local plan = StageFxPlan.UltimatePlan(style)
+	local victims = targetUnits(targets, if backlog and not wasCharging then 1 else profile.MaxTargetsWithVfx)
+
+	if plan.Dash and #victims > 0 and not backlog then
+		local sumX = 0.0
+		for _, unit in victims do
+			sumX += unit.Pose.X
+		end
+		local power = (sumX / #victims - source.Pose.X) * 0.6
+		source.Attack = { T0 = animClock, Dir = 1, Power = power, Style = "Dash", Dur = ft(0.6) }
+	else
+		source.Ult = { T0 = animClock, Dir = 1, Power = 0 }
+	end
 	startFlash(source, 0.4, 0.5)
 	AudioController.PlaySfx("Ultimate")
-	local fast = skipEffects() and not wasCharging
-	if not fast then
-		for _, slot in targets do
-			local target = units[slot]
-			if target ~= nil then
-				local cx, cy = unitCenter(target)
-				spawnBurst(cx, cy, color, screenH * (if wasCharging then 0.5 else 0.38), 0.5)
-				spawnSlash(cx, cy, screenH * 0.46, target.IsAlly)
-			end
-		end
-		if #targets == 0 then
-			local cx, cy = unitCenter(source)
-			spawnBurst(cx, cy, color, screenH * 0.36, 0.5)
-		end
-		-- Cut-in cinematográfico só para Ultimates dos heróis (não bloqueia nada; descartado a 3x/fila grande).
-		if source.IsAlly and not source.IsPet then
-			startCutIn(source, skillId)
-		end
+
+	-- Impacto essencial em cada alvo (sempre, mesmo a 3x).
+	for _, target in victims do
+		local cx, cy = unitCenter(target)
+		spawnBurst(cx, cy, color, screenH * (if wasCharging then 0.5 else 0.38), 0.5)
 	end
-	CameraController.Shake(if wasCharging then 0.9 else 0.3)
+	if #victims == 0 then
+		local cx, cy = unitCenter(source)
+		spawnBurst(cx, cy, color, screenH * 0.36, 0.5)
+	end
+	-- Cut-in cinematográfico só para Ultimates dos heróis (não bloqueia nada; curto a 3x, descartado com fila grande).
+	if source.IsAlly and not source.IsPet and not backlog then
+		startCutIn(source, skillId, profile.CutInSeconds)
+	end
+	if not backlog or wasCharging then
+		local palette = { makePalette(source.Element, if wasCharging then color else nil) }
+		ultimateFx(style, source, victims, palette, profile, false)
+	end
 	if wasCharging then
+		CameraController.Shake(0.9)
 		hitstopUntil = math.max(hitstopUntil, os.clock() + 0.08)
 	end
+end
+
+-- Ultimate Combinada: UM evento para os dois parceiros (o servidor não emite `Ultimate` para eles).
+local function handleDuoUltimate(source: Unit?, partner: Unit?, duoId: string, targets: { number })
+	if source == nil then
+		return
+	end
+	local def = DuoCatalog.Get(duoId)
+	local backlog = (#queue - queueHead) > BACKLOG_LIMIT
+	local profile = StageFx.GetProfile(battleSpeed())
+	local style = StageFxPlan.ResolveUltimateStyle(if def ~= nil then def.Style else nil, true)
+	local plan = StageFxPlan.UltimatePlan(style)
+	local victims = targetUnits(targets, profile.MaxTargetsWithVfx)
+	local heroes: { Unit } = { source }
+	if partner ~= nil and partner ~= source then
+		table.insert(heroes, partner)
+	end
+
+	local groupUnits: { Unit } = if #victims > 0 then victims else heroes
+	local groupX = 0.0
+	for _, unit in groupUnits do
+		groupX += unit.Pose.X
+	end
+	groupX /= math.max(1, #groupUnits)
+	for _, hero in heroes do
+		if not hero.Dead then
+			if plan.Dash and #victims > 0 and not backlog then
+				hero.Attack = {
+					T0 = animClock,
+					Dir = 1,
+					Power = (groupX - hero.Pose.X) * 0.55,
+					Style = "Dash",
+					Dur = ft(StageFxPlan.DashSeconds),
+				}
+			else
+				hero.Ult = { T0 = animClock, Dir = 1, Power = 0 }
+			end
+			startFlash(hero, 0.5, 0.55)
+		end
+	end
+	AudioController.PlaySfx("Ultimate")
+
+	local cutInShown = false
+	if not backlog then
+		local title = if def ~= nil then def.Name else "ULTIMATE COMBINADA"
+		startDuoCutIn(source, partner, title, profile)
+		cutInShown = true
+	end
+	local keyA, keyB = StageFxPlan.DuoVfxKeys(
+		if def ~= nil then def.VfxKeys else {},
+		source.Element,
+		if partner ~= nil then partner.Element else source.Element
+	)
+	local colorA = effectColor(source.Element)
+	local colorB = if partner ~= nil then effectColor(partner.Element) else colorA
+	local palette: { Palette } = {
+		{ Color = colorA, Element = source.Element, Vfx = keyA },
+		{ Color = colorB, Element = if partner ~= nil then partner.Element else source.Element, Vfx = keyB },
+	}
+	local delay = if cutInShown then profile.DuoEffectDelay else 0
+	StageFx.Schedule(delay, function()
+		for index, target in victims do
+			local cx, cy = unitCenter(target)
+			spawnBurst(cx, cy, if index % 2 == 1 then colorA else colorB, screenH * 0.42, 0.55)
+		end
+		if not backlog then
+			ultimateFx(style, source, victims, palette, profile, true)
+		end
+		hitstopUntil = math.max(hitstopUntil, os.clock() + (if profile.Tier == "Minimal" then 0.06 else 0.1))
+		CameraController.Shake(0.7)
+	end)
 end
 
 local function handleTelegraph(source: Unit?, startedAt: number, windowTicks: number, view: BattleView)
@@ -1736,9 +2545,11 @@ local function processEvent(pending: Pending)
 	elseif event.Kind == "Attack" then
 		handleAttack(units[event.Source], units[event.Target], event.Damage, event.IsCrit, event.Effectiveness)
 	elseif event.Kind == "Heal" then
-		handleHeal(units[event.Target], event.Amount)
+		handleHeal(units[event.Source], units[event.Target], event.Amount)
 	elseif event.Kind == "Ultimate" then
 		handleUltimate(units[event.Source], event.SkillId, event.Targets)
+	elseif event.Kind == "DuoUltimate" then
+		handleDuoUltimate(units[event.Source], units[event.Partner], event.DuoId, event.Targets)
 	elseif event.Kind == "StatusApplied" or event.Kind == "StatusExpired" then
 		local unit = units[event.Target]
 		if unit ~= nil then
@@ -1787,6 +2598,7 @@ local function onRenderStep(dt: number)
 	local size = screen.AbsoluteSize
 	if size.X > 0 and size.Y > 0 then
 		screenW, screenH = size.X, size.Y
+		StageFx.SetScreen(screenW, screenH)
 	end
 	stageClock += dt
 	local real = os.clock()
@@ -1857,6 +2669,7 @@ local function idleSnapshot(slot: number, defId: string, element: string, awaken
 end
 
 local function clearUnits()
+	StageFx.Reset()
 	for slot in units do
 		releaseUnit(slot)
 	end

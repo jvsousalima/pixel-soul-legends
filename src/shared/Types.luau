@@ -197,6 +197,31 @@ export type TeamUpDef = {
 	Modifiers: { StatModifier },
 }
 
+-- =====================================================================
+-- Fase 3.5: Ultimates Combinadas (Duo) e estilos de animação
+-- =====================================================================
+
+-- Estilo de ataque básico no palco (apenas apresentação; o servidor não depende dele).
+export type AttackStyle = "Melee" | "Ranged" | "Heavy" | "Support"
+
+-- Coreografia da Ultimate no palco (apresentação apenas).
+export type UltimateStyle = "MultiSlash" | "ElementRain" | "Pillars" | "Dome" | "Strike" | "XBurst"
+
+-- Ultimate Combinada: catálogo orientado a dados, 100% resolvida no servidor.
+export type DuoUltimateDef = {
+	Id: string,
+	Name: string,
+	Description: string,
+	HeroIds: { string }, -- exatamente 2 HeroIds distintos (forma despertada conta como o herói base)
+	PowerMultiplier: number, -- por golpe; já inclui GameConstants.Duo.PowerBonus sobre a soma das duas Ultimates
+	HealMultiplier: number, -- multiplicador de cura sobre o ATK de cada parceiro (0 se não cura)
+	Target: TargetRule,
+	Effects: { StatusApplication }, -- status extra aplicado além dos efeitos das Ultimates
+	CanInterrupt: boolean, -- vale só para a combinada MANUAL
+	Style: UltimateStyle,
+	VfxKeys: { string }, -- chaves em AssetRegistry.Vfx (duas cores/efeitos)
+}
+
 export type PetDef = {
 	Id: string,
 	Name: string,
@@ -760,6 +785,7 @@ export type CombatEvent =
 	| { Kind: "Attack", Source: number, Target: number, Damage: number, IsCrit: boolean, Effectiveness: number }
 	| { Kind: "Heal", Source: number, Target: number, Amount: number }
 	| { Kind: "Ultimate", Source: number, SkillId: string, Targets: { number } }
+	| { Kind: "DuoUltimate", DuoId: string, Source: number, Partner: number, Targets: { number }, Manual: boolean }
 	| { Kind: "StatusApplied", Target: number, Effect: StatusEffectId, DurationTicks: number }
 	| { Kind: "StatusExpired", Target: number, Effect: StatusEffectId }
 	| { Kind: "StatusTick", Target: number, Effect: StatusEffectId, Amount: number }

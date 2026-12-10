@@ -1,8 +1,8 @@
 --!strict
 --[[
-	HeroCatalog.luau — 20 heróis 100% originais (tema Anime Shonen: clãs, dojos, espíritos e técnicas) — Agente 3A.
+	HeroCatalog.luau — 22 heróis 100% originais (tema Anime Shonen: clãs, dojos, espíritos e técnicas) — Agente 3A.
 
-	Distribuição: 7 raridades, 5 elementos (4 por elemento, uma facção cada) e 3 papéis.
+	Distribuição: 7 raridades, 5 elementos (4 heróis em Fogo/Água/Natureza e 5 em Luz/Trevas, uma facção cada) e 3 papéis.
 	Atributos base/crescimento vêm de CombatMath.BuildRoleStats (papel x raridade).
 	Passivas são aplicadas como status permanente no início da batalha.
 	SpriteKey = Id (AssetRegistry).
@@ -58,6 +58,13 @@ end
 local B = CombatMath.BasicSkill
 local U = CombatMath.UltimateSkill
 local P = CombatMath.PassiveSkill
+
+-- Variante de uma habilidade com cura (num alvo hostil, a cura recai sobre o próprio usuário).
+local function withHeal(skill: SkillDef, heal: number): SkillDef
+	local copy = table.clone(skill)
+	copy.HealMultiplier = heal
+	return copy
+end
 
 local heroes: { HeroDef } = {
 	-- ===== Clã da Brasa (Fogo) =====
@@ -498,6 +505,44 @@ local heroes: { HeroDef } = {
 			{ E("AttackUp", 1, PERMANENT, 0.1) }
 		)
 	),
+	hero(
+		"saint_envoy",
+		"Saint Envoy",
+		"Enviado Sagrado",
+		"Peregrino de túnica branca e dourada que viaja pelas linhas do amanhecer e entrega bênçãos num feixe de luz.",
+		"Light",
+		"Secret",
+		"Support",
+		"saint_envoy_awakened",
+		withHeal(
+			B(
+				"saint_envoy_basic",
+				"Golden Beam",
+				"Feixe dourado que fere levemente o alvo e restaura um pouco do vigor do Enviado.",
+				"FrontEnemy",
+				0.9,
+				nil
+			),
+			0.2
+		),
+		U(
+			"saint_envoy_ult",
+			"Blessed Express",
+			"O Expresso Bendito cruza o campo: cura forte, escudo, defesa e regeneração para toda a equipe.",
+			"AllAllies",
+			0,
+			2.2,
+			{ E("Shield", 1, 50, 1.2), E("DefenseUp", 1, 50, 0.25), E("Regen", 1, 50, 0.3) },
+			false
+		),
+		P(
+			"saint_envoy_passive",
+			"Pilgrim's Blessing",
+			"Bênção do peregrino: regenera toda a equipe.",
+			"AllAllies",
+			{ E("Regen", 1, PERMANENT, 0.06) }
+		)
+	),
 
 	-- ===== Seita do Eclipse (Trevas) =====
 	hero(
@@ -591,6 +636,36 @@ local heroes: { HeroDef } = {
 			"Sede do abismo: +20% de ataque e +10% de velocidade.",
 			"Self",
 			{ E("AttackUp", 1, PERMANENT, 0.2), E("SpeedUp", 1, PERMANENT, 0.1) }
+		)
+	),
+	hero(
+		"shade_tamer",
+		"Shade Tamer",
+		"Domador das Sombras",
+		"Domador solitário da Seita do Eclipse que invoca a Besta de Oito Lâminas: um espírito de sombra que ataca no lugar dele.",
+		"Dark",
+		"Secret",
+		"DPS",
+		"shade_tamer_awakened",
+		B("shade_tamer_basic", "Beast Rend", "A besta de sombra rasga o alvo e abre a sua defesa.", "FrontEnemy", 1.3, {
+			E("DefenseDown", 0.3, 20, 0.1),
+		}),
+		U(
+			"shade_tamer_ult",
+			"Adaptive Eight-Edge",
+			"A besta se adapta e golpeia todos com oito lâminas; a equipe ganha ataque e defesa.",
+			"AllEnemies",
+			2.8,
+			0,
+			{ E("AttackUp", 1, 40, 0.25), E("DefenseUp", 1, 40, 0.2) },
+			true
+		),
+		P(
+			"shade_tamer_passive",
+			"Beast Pact",
+			"Pacto com a besta: +15% de ataque e +10% de defesa.",
+			"Self",
+			{ E("AttackUp", 1, PERMANENT, 0.15), E("DefenseUp", 1, PERMANENT, 0.1) }
 		)
 	),
 }

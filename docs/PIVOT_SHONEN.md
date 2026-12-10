@@ -22,10 +22,15 @@ outro dono, descreva no relatório). Validação: `stylua src tests`, `selene sr
 | bg_lantern_fortress | bg_lantern_fortress.png (1440x810, 16:9) | rbxassetid://105891726422074 |
 | banner_eclipse_rivals | banner_eclipse_rivals.png (1440x810, 16:9) | rbxassetid://84920138723379 |
 | vfx_anime_slash | vfx_anime_slash.png (384x384, arco azul, curva aberta para a esquerda) | rbxassetid://86715172416736 |
+| minion_shadow_rogue | minion_shadow_rogue.png (coluna Minion, olha para a esquerda) | rbxassetid://86057440059717 |
+| minion_cursed_oni | minion_cursed_oni.png (coluna Brute, olha para a esquerda) | rbxassetid://84335909004455 |
+| vfx_fire_pillar | vfx_fire_pillar.png (384x384, coluna de fogo vertical) -> `Vfx.fire_pillar` | rbxassetid://91863295028483 |
+| vfx_lightning_strike | vfx_lightning_strike.png (384x384, raio + explosão no chão) -> `Vfx.lightning_strike` | rbxassetid://109324116347517 |
+| vfx_eclipse_burst | vfx_eclipse_burst.png (384x384, esfera escura com X vermelho) -> `Vfx.eclipse_burst` | rbxassetid://75212527269656 |
 
 Heróis e chefe: sprites de corpo inteiro com fundo transparente, heróis olham para a **direita**, chefe para a **esquerda**.
-Faltam ainda `minion_shadow_rogue.png` (coluna Minion) e `minion_cursed_oni.png` (coluna Brute): o usuário vai gerar;
-deixe as chaves prontas e vazias (`""`) no registro.
+Os minions `minion_shadow_rogue` (coluna Minion) e `minion_cursed_oni` (coluna Brute) foram enviados na Fase 3.5 e já estão
+no registro (os stand-ins abaixo só valem se uma dessas chaves voltar a ficar vazia).
 
 ## 2. Mapeamento de sprites (aprovado)
 
@@ -137,3 +142,37 @@ chrono_koi "Moon Koi"; orrery_fox "Sun Fox"; ember_wisp e mist_kelpie ficam. Ree
 
 Meta: não deve sobrar nenhum nome/descrição visível com engrenagem, relógio, latão, alquimia ou "Arcanepunk".
 Nomes internos de tokens de cor (ex.: `Brass`) e Ids não precisam mudar.
+
+## 5. Fase 3.5 — Arte pendente e coreografias do palco (Agente 4)
+
+### 5.1 Heróis Secret ainda SEM upload (PENDENTE de upload pelo usuário)
+
+Os PNGs já existem em `assets/processed/`, mas **nenhum foi enviado ao Roblox** e nenhum id foi inventado. Enquanto o
+`Image` estiver vazio em `SPRITE_OVERRIDES` (`src/shared/Modules/AssetRegistry.luau`), o registro usa um stand-in
+(sprite real do papel/elemento, tinta suave Light `#FFE8A0` / Dark `#9CA2CC`; awakened = base + aura dourada).
+
+| Chave no registro | Arquivo local | Id Roblox | Estado |
+|---|---|---|---|
+| saint_envoy | hero_saint_jojo.png | (vazio) | PENDENTE de upload pelo usuário |
+| saint_envoy_awakened | hero_saint_jojo_awakened.png | (vazio) | PENDENTE de upload pelo usuário |
+| shade_tamer | hero_megumi_mahoraga.png | (vazio) | PENDENTE de upload pelo usuário |
+| shade_tamer_awakened | hero_megumi_mahoraga_awakened.png | (vazio) | PENDENTE de upload pelo usuário |
+
+Para ligar a arte: enviar pelo Asset Manager, colar `rbxassetid://<n>` no campo `Image` da chave correspondente em
+`SPRITE_OVERRIDES` (todos com `Faces = "Right"`) e rodar `lune run tests/a4_sprites.spec.luau`. Se só o base tiver arte, o
+awakened continua sendo base + aura.
+
+### 5.2 Coreografias do palco (`BattleStageController` + `StageFx` + `StageFxPlan`)
+
+- Ataque básico por `AttackStyle` (`CombatStyleCatalog`): Melee = avanço rápido + rastros (afterimages) + corte tingido;
+  Ranged = pose de disparo + projétil pixelado (Luz usa `lightning_strike` como feixe) + estouro; Heavy = salto + onda de
+  choque no pouso + micro tremor; Support = flutuação + pulso/feixe de luz (cura: pilar de luz + faíscas).
+- Ultimate por `UltimateStyle`: escurece o fundo + linhas de velocidade + MultiSlash (cortes em X), ElementRain (colunas caem),
+  Pillars (sobem dos pés), Dome (casco + pilares de luz), Strike (golpe central), XBurst (esfera com X + cortes cruzados).
+  VFX: `fire_pillar` (Fogo), `lightning_strike` (Luz), `eclipse_burst` (Trevas), `anime_slash` (Água/Natureza e cortes).
+- `DuoUltimate`: cut-in duplo split-screen (duas faixas na cor de cada elemento, dois retratos, nome da técnica ao centro),
+  avanço conjunto e VFX de duas cores/efeitos (`DuoCatalog.VfxKeys`). Um cut-in por evento; evento desconhecido é ignorado.
+- Orçamento: `GameConstants.Duo.MaxVfxPerSecond` (24) com essenciais sempre passando; a partir de
+  `DisableSecondaryVfxAtSpeed` (3x) descartam-se speedlines, rastros e VFX secundários (cut-in vira versão curta); tela
+  pequena (altura < 520) e `ReducedMotionEnabled` usam o perfil Reduced. Tudo via TweenService/`task.delay`, com pool, e
+  `StageFx.Reset()` ao fim da batalha.

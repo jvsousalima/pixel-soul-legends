@@ -161,6 +161,8 @@ local ID_THUNDER = "rbxassetid://106461062842845"
 local ID_SPIRIT = "rbxassetid://80340113679329"
 local ID_ECLIPSE = "rbxassetid://89139303623295"
 local ID_BOSS = "rbxassetid://95798382488220"
+local ID_MINION = "rbxassetid://86057440059717"
+local ID_BRUTE = "rbxassetid://84335909004455"
 local heroImages = { [ID_FLAME] = true, [ID_THUNDER] = true, [ID_SPIRIT] = true, [ID_ECLIPSE] = true }
 
 local function spriteOf(key: string): AssetRegistry.ImageSpec
@@ -221,8 +223,14 @@ for _, id in PetCatalog.Order do
 	check("pet segue em Pixel Grid " .. id, spriteOf(PetCatalog.ById[id].SpriteKey).Image == "")
 end
 
-check("chave minion reservada vazia", spriteOf(AssetRegistry.MinionKey).Image == "")
-check("chave brute reservada vazia", spriteOf(AssetRegistry.BruteKey).Image == "")
+check(
+	"chave minion com arte real",
+	spriteOf(AssetRegistry.MinionKey).Image == ID_MINION and spriteOf(AssetRegistry.MinionKey).Faces == "Left"
+)
+check(
+	"chave brute com arte real",
+	spriteOf(AssetRegistry.BruteKey).Image == ID_BRUTE and spriteOf(AssetRegistry.BruteKey).Faces == "Left"
+)
 for _, id in EnemyCatalog.Order do
 	local def = EnemyCatalog.ById[id]
 	local spec = spriteOf(def.SpriteKey)
@@ -237,10 +245,13 @@ for _, id in EnemyCatalog.Order do
 			check("chefe em escala cheia " .. id, spec.Scale == 1)
 		end
 	elseif string.sub(id, 1, 7) == "minion_" then
-		check("minion stand-in de heroi " .. id, heroImages[spec.Image] == true and spec.Faces == "Right")
-		check("minion com tinta sombria e escala 0,9 " .. id, spec.TintHex ~= nil and spec.Scale == 0.9)
+		check("minion usa a arte propria " .. id, spec.Image == ID_MINION and spec.Faces == "Left")
+		check("minion com tinta suave do elemento " .. id, spec.TintHex ~= nil)
 	elseif string.sub(id, 1, 6) == "brute_" then
-		check("brute = chefe a 75% " .. id, spec.Image == ID_BOSS and spec.Scale == 0.75 and spec.TintHex ~= nil)
+		check(
+			"brute usa a arte propria " .. id,
+			spec.Image == ID_BRUTE and spec.Faces == "Left" and spec.TintHex ~= nil
+		)
 	elseif id == "training_dummy" then
 		check("boneco de treino segue em Pixel Grid", spec.Image == "")
 	end
@@ -252,6 +263,51 @@ local slash = AssetRegistry.GetVfx("anime_slash")
 check("fundo lantern_fortress", lantern ~= nil and lantern.Image == "rbxassetid://105891726422074")
 check("banner eclipse_rivals", rivals ~= nil and rivals.Image == "rbxassetid://84920138723379")
 check("vfx anime_slash", slash ~= nil and slash.Image == "rbxassetid://86715172416736")
+for key, id in
+	{
+		fire_pillar = "rbxassetid://91863295028483",
+		lightning_strike = "rbxassetid://109324116347517",
+		eclipse_burst = "rbxassetid://75212527269656",
+	}
+do
+	local vfx = AssetRegistry.GetVfx(key)
+	check("vfx " .. key, vfx ~= nil and vfx.Image == id)
+end
+-- Heróis Secret pendentes de upload: stand-in com tinta do elemento; awakening = base + aura; sem id inventado.
+for _, pending in
+	{
+		{ "saint_envoy", "#FFE8A0" },
+		{ "shade_tamer", "#9CA2CC" },
+	}
+do
+	local key = pending[1]
+	local base = AssetRegistry.Sprites[key]
+	local awakenedKey = AssetRegistry.SpriteKeyFor(key, true)
+	local awakened = AssetRegistry.Sprites[key .. "_awakened"]
+	check("chave pendente registrada " .. key, base ~= nil and awakened ~= nil)
+	check("pendente usa stand-in com arte real " .. key, base ~= nil and heroImages[base.Image] == true)
+	check(
+		"pendente com tinta do elemento " .. key,
+		base ~= nil and base.TintHex == pending[2] and base.Faces == "Right"
+	)
+	check(
+		"pendente awakened com aura " .. key,
+		awakened ~= nil and awakened.Aura == true and awakened.Image == base.Image
+	)
+	check("SpriteKeyFor despertado " .. key, awakenedKey == key .. "_awakened")
+	check(
+		"retrato do pendente " .. key,
+		AssetRegistry.GetPortrait(key) ~= nil and AssetRegistry.GetPortrait(key .. "_awakened") ~= nil
+	)
+	local original = AssetRegistry.Sprites[key]
+	check("nenhum id novo foi inventado " .. key, original ~= nil and checkId(original.Image))
+end
+local seenKeys: { [string]: boolean } = {}
+for _, key in AssetRegistry.SpriteKeys do
+	check("chave de sprite unica " .. key, not seenKeys[key])
+	seenKeys[key] = true
+end
+
 check(
 	"fundo desconhecido = nil",
 	AssetRegistry.GetBackdrop("nao_existe") == nil and AssetRegistry.GetVfx("nao_existe") == nil

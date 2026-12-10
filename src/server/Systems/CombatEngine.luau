@@ -21,6 +21,13 @@
 	- Passivas dos heróis viram status permanentes no início da batalha.
 	- Interrupt: Ultimate MANUAL (RequestUltimate) com CanInterrupt, lançada com um chefe carregando o
 	  Telegraph, cancela o ataque, atordoa o chefe e dá +InterruptDamageBonus de dano naquela Ultimate.
+	- Efeitos benéficos (AttackUp, DefenseUp, SpeedUp, Regen, Shield) numa habilidade de alvo HOSTIL recaem
+	  sobre a equipe de quem usou (ex.: "Adaptive Eight-Edge": dano nos inimigos e reforço nos aliados).
+	- Ultimate Combinada (Duo, Fase 3.5): ver DuoCatalog. Se o slot pedido tem uma dupla pronta, o SERVIDOR
+	  solta a combinada (um único evento DuoUltimate): consome a energia dos dois, cada parceiro golpeia
+	  com o próprio ATK, os efeitos extras entram uma vez (pelo acionador) e só a combinada MANUAL com
+	  CanInterrupt interrompe o telegraph do chefe. No Auto a combinada tem prioridade sobre as solo
+	  (GameConstants.Duo.AutoPrefersDuo), dispara com Manual=false e NÃO interrompe.
 ]]
 
 local Players = game:GetService("Players")
@@ -28,6 +35,7 @@ local Players = game:GetService("Players")
 local Types = require("@game/ReplicatedStorage/Shared/Types")
 local GameConstants = require("@game/ReplicatedStorage/Shared/Constants/GameConstants")
 local CombatMath = require("@game/ReplicatedStorage/Shared/Modules/CombatMath")
+local DuoCatalog = require("@game/ReplicatedStorage/Shared/Constants/DuoCatalog")
 local Signal = require("@game/ReplicatedStorage/Shared/Modules/Signal")
 local ServiceTypes = require("../ServiceTypes")
 local NetworkService = require("../Core/NetworkService") :: ServiceTypes.NetworkServiceApi
@@ -40,6 +48,7 @@ type StatusEffectId = Types.StatusEffectId
 type SkillDef = Types.SkillDef
 type StatusApplication = Types.StatusApplication
 type TargetRule = Types.TargetRule
+type DuoUltimateDef = Types.DuoUltimateDef
 
 export type BattleParams = {
 	StageId: string,
@@ -96,6 +105,12 @@ type Unit = {
 	Statuses: { [StatusEffectId]: Status },
 }
 
+-- Pedido manual enfileirado. PartnerSlot ~= nil: a dupla estava pronta e o parceiro fica reservado.
+type ManualRequest = {
+	Slot: number,
+	PartnerSlot: number?,
+}
+
 type Battle = {
 	Id: string,
 	Player: Player,
@@ -118,7 +133,7 @@ type Battle = {
 	ChargeTickPending: boolean,
 	Events: { CombatEvent },
 	EventsSent: number,
-	ManualQueue: { number },
+	ManualQueue: { ManualRequest },
 	UltimatesUsed: number,
 	InterruptsLanded: number,
 	HeroDeaths: number,
@@ -171,6 +186,15 @@ local ENEMY_RULES: { [TargetRule]: boolean } = {
 	LowestHpEnemy = true,
 	RandomEnemy = true,
 	AllEnemies = true,
+}
+
+-- Efeitos que beneficiam quem os recebe: em habilidades de alvo hostil, recaem sobre a equipe do usuário.
+local SUPPORTIVE_EFFECTS: { [StatusEffectId]: boolean } = {
+	AttackUp = true,
+	DefenseUp = true,
+	SpeedUp = true,
+	Regen = true,
+	Shield = true,
 }
 
 local CONTROL_EFFECTS: { [StatusEffectId]: boolean } = {
@@ -501,8 +525,16 @@ local function useSkill(battle: Battle, actor: Unit, skill: SkillDef, bonus: num
 			end
 		end
 	end
+	local allies: { Unit }? = nil
 	for _, effect in skill.Effects do
-		for _, target in targets do
+		local recipients = targets
+		if hostile and SUPPORTIVE_EFFECTS[effect.Effect] == true then
+			if allies == nil then
+				allies = resolveTargets(battle, actor, "AllAllies")
+			end
+			recipients = allies :: { Unit }
+		end
+		for _, target in recipients do
 			if target.Alive and (effect.Chance >= 1 or battle.Rng:NextNumber() < effect.Chance) then
 				applyStatus(battle, actor, target, effect, nil)
 			end
@@ -515,6 +547,32 @@ end
 -- Ultimates, Telegraph e Interrupt
 -- =====================================================================
 
+-- Cancela o Telegraph de todo chefe carregando (atordoa, conta o Interrupt e emite `Interrupted`).
+-- Retorna o multiplicador de dano do golpe que interrompeu (1 se nada estava carregando).
+local function landInterrupt(battle: Battle, unit: Unit): number
+	local bonus = 1
+	for _, enemy in battle.Enemies do
+		if enemy.Alive and enemy.ChargeLeft > 0 then
+			enemy.ChargeLeft = 0
+			local telegraph = enemy.Setup.Telegraph
+			if telegraph ~= nil then
+				enemy.Cooldown = telegraph.CooldownTicks
+			end
+			battle.InterruptsLanded += 1
+			bonus = 1 + COMBAT.InterruptDamageBonus
+			emit(battle, { Kind = "Interrupted", Source = enemy.Slot, By = unit.Slot })
+			applyStatus(
+				battle,
+				unit,
+				enemy,
+				{ Effect = "Stun", Chance = 1, DurationTicks = INTERRUPT_STUN_STEPS, Magnitude = 0 },
+				INTERRUPT_STUN_STEPS
+			)
+		end
+	end
+	return bonus
+end
+
 local function castUltimate(battle: Battle, unit: Unit, skill: SkillDef, manual: boolean)
 	unit.Energy = 0
 	unit.EnergyDirty = true
@@ -526,27 +584,127 @@ local function castUltimate(battle: Battle, unit: Unit, skill: SkillDef, manual:
 
 	local bonus = 1
 	if manual and unit.IsAlly and skill.CanInterrupt and ENEMY_RULES[skill.Target] == true then
-		for _, enemy in battle.Enemies do
-			if enemy.Alive and enemy.ChargeLeft > 0 then
-				enemy.ChargeLeft = 0
-				local telegraph = enemy.Setup.Telegraph
-				if telegraph ~= nil then
-					enemy.Cooldown = telegraph.CooldownTicks
-				end
-				battle.InterruptsLanded += 1
-				bonus = 1 + COMBAT.InterruptDamageBonus
-				emit(battle, { Kind = "Interrupted", Source = enemy.Slot, By = unit.Slot })
-				applyStatus(
-					battle,
-					unit,
-					enemy,
-					{ Effect = "Stun", Chance = 1, DurationTicks = INTERRUPT_STUN_STEPS, Magnitude = 0 },
-					INTERRUPT_STUN_STEPS
-				)
-			end
-		end
+		bonus = landInterrupt(battle, unit)
 	end
 	useSkill(battle, unit, skill, bonus)
+end
+
+-- Habilidades sintéticas das duplas (uma vez por dupla): reaproveitam useSkill.
+-- Strike = dano/cura de cada parceiro (sem efeitos); Effects = efeitos extras, aplicados uma vez.
+local duoStrikeSkills: { [string]: SkillDef } = {}
+local duoEffectSkills: { [string]: SkillDef } = {}
+
+local function duoSkills(def: DuoUltimateDef): (SkillDef, SkillDef)
+	local strike = duoStrikeSkills[def.Id]
+	local effects = duoEffectSkills[def.Id]
+	if strike == nil or effects == nil then
+		local base: SkillDef = {
+			Id = def.Id,
+			Name = def.Name,
+			Description = def.Description,
+			Kind = "Ultimate",
+			Target = def.Target,
+			PowerMultiplier = def.PowerMultiplier,
+			HealMultiplier = def.HealMultiplier,
+			EnergyCost = 0,
+			CooldownTicks = 0,
+			Effects = {},
+			CanInterrupt = def.CanInterrupt,
+		}
+		strike = base
+		effects = {
+			Id = def.Id,
+			Name = def.Name,
+			Description = def.Description,
+			Kind = "Ultimate",
+			Target = def.Target,
+			PowerMultiplier = 0,
+			HealMultiplier = 0,
+			EnergyCost = 0,
+			CooldownTicks = 0,
+			Effects = def.Effects,
+			CanInterrupt = false,
+		}
+		duoStrikeSkills[def.Id] = strike
+		duoEffectSkills[def.Id] = effects
+	end
+	return strike :: SkillDef, effects :: SkillDef
+end
+
+-- Solta a Ultimate Combinada: UM evento DuoUltimate; energia dos dois zerada; cada parceiro golpeia com o
+-- próprio ATK. Só a combinada MANUAL com CanInterrupt interrompe o chefe (GameConstants.Duo.InterruptManualOnly;
+-- mesmo fluxo de castUltimate).
+local function castDuo(battle: Battle, activator: Unit, partner: Unit, def: DuoUltimateDef, manual: boolean)
+	activator.Energy = 0
+	activator.EnergyDirty = true
+	partner.Energy = 0
+	partner.EnergyDirty = true
+	battle.UltimatesUsed += 2
+	local preview = resolveTargets(battle, activator, def.Target)
+	emit(battle, {
+		Kind = "DuoUltimate",
+		DuoId = def.Id,
+		Source = activator.Slot,
+		Partner = partner.Slot,
+		Targets = slotsOf(preview),
+		Manual = manual,
+	})
+
+	local bonus = 1
+	local mayInterrupt = manual or not GameConstants.Duo.InterruptManualOnly
+	if mayInterrupt and def.CanInterrupt and ENEMY_RULES[def.Target] == true then
+		bonus = landInterrupt(battle, activator)
+	end
+	local strike, extra = duoSkills(def)
+	useSkill(battle, activator, strike, bonus)
+	if partner.Alive then
+		useSkill(battle, partner, strike, bonus)
+	end
+	useSkill(battle, activator, extra, 1)
+end
+
+-- Membros da equipe no formato do DuoCatalog. `CanAct` embute "pode agir e não está silenciado"
+-- (Silence não existe em DuoMember) e, se `reserved` existir, exclui os slots já reservados na fila.
+local function duoMembers(battle: Battle, reserved: { [number]: boolean }?): { DuoCatalog.DuoMember }
+	local members: { DuoCatalog.DuoMember } = {}
+	for _, hero in battle.Heroes do
+		table.insert(members, {
+			Slot = hero.Slot,
+			HeroId = hero.Setup.DefId,
+			Alive = hero.Alive,
+			Energy = hero.Energy,
+			CanAct = canAct(hero)
+				and hero.Statuses[SILENCE] == nil
+				and not (reserved ~= nil and reserved[hero.Slot] == true),
+		})
+	end
+	return members
+end
+
+-- Contexto de Interrupt para DuoCatalog.Preview (mesmo cálculo no clique e no reprocessamento da fila).
+local function previewContext(battle: Battle): DuoCatalog.PreviewContext
+	local charging = false
+	for _, enemy in battle.Enemies do
+		if enemy.Alive and enemy.ChargeLeft > 0 then
+			charging = true
+			break
+		end
+	end
+	local soloInterrupts: { [number]: boolean } = {}
+	for _, hero in battle.Heroes do
+		local ultimate = hero.Setup.Ultimate
+		soloInterrupts[hero.Slot] = ultimate ~= nil and ultimate.CanInterrupt and ENEMY_RULES[ultimate.Target] == true
+	end
+	return { BossCharging = charging, SoloInterrupts = soloInterrupts }
+end
+
+-- O que um clique manual em `slot` dispara agora: (dupla, acionador, parceiro) ou nils (Ultimate solo).
+local function previewClick(
+	battle: Battle,
+	slot: number,
+	reserved: { [number]: boolean }?
+): (DuoUltimateDef?, number?, number?)
+	return DuoCatalog.Preview(slot, duoMembers(battle, reserved), previewContext(battle))
 end
 
 local function beginTelegraph(battle: Battle, unit: Unit, skill: SkillDef)
@@ -711,6 +869,14 @@ local function actUnit(battle: Battle, unit: Unit)
 	local silenced = unit.Statuses[SILENCE] ~= nil
 	if setup.Kind == "Hero" then
 		if battle.Auto and ultimate ~= nil and unit.Energy >= ultimate.EnergyCost and not silenced then
+			if GameConstants.Duo.AutoPrefersDuo then
+				local duo, partnerSlot = DuoCatalog.Resolve(unit.Slot, duoMembers(battle, nil))
+				local partner = if partnerSlot ~= nil then battle.Units[partnerSlot] else nil
+				if duo ~= nil and partner ~= nil then
+					castDuo(battle, unit, partner, duo, false)
+					return
+				end
+			end
 			castUltimate(battle, unit, ultimate, false)
 			return
 		end
@@ -735,8 +901,12 @@ local function processManualQueue(battle: Battle)
 		return
 	end
 	battle.ManualQueue = {}
-	for _, slot in queue do
-		local unit = battle.Units[slot]
+	for index, request in queue do
+		-- Sem inimigos vivos o pedido é descartado sem gastar energia (ex.: fim de onda no meio da fila).
+		if not anyAlive(battle.Enemies) then
+			break
+		end
+		local unit = battle.Units[request.Slot]
 		local ultimate = if unit ~= nil then unit.Setup.Ultimate else nil
 		if
 			unit ~= nil
@@ -746,7 +916,30 @@ local function processManualQueue(battle: Battle)
 			and canAct(unit)
 			and unit.Statuses[SILENCE] == nil
 		then
-			castUltimate(battle, unit, ultimate, true)
+			-- Re-valida a dupla com as regras do clique (Preview). Não rouba heróis que têm pedido próprio
+			-- no restante da fila; se a dupla não vale mais, cai na Ultimate solo do acionador.
+			local duo: DuoUltimateDef? = nil
+			local partner: Unit? = nil
+			if request.PartnerSlot ~= nil then
+				local reserved: { [number]: boolean } = {}
+				for later = index + 1, #queue do
+					reserved[queue[later].Slot] = true
+					local laterPartner = queue[later].PartnerSlot
+					if laterPartner ~= nil then
+						reserved[laterPartner] = true
+					end
+				end
+				local resolved, activatorSlot, partnerSlot = previewClick(battle, request.Slot, reserved)
+				if resolved ~= nil and activatorSlot == request.Slot and partnerSlot ~= nil then
+					duo = resolved
+					partner = battle.Units[partnerSlot]
+				end
+			end
+			if duo ~= nil and partner ~= nil then
+				castDuo(battle, unit, partner, duo, true)
+			else
+				castUltimate(battle, unit, ultimate, true)
+			end
 			if checkEnd(battle) then
 				return
 			end
@@ -1210,17 +1403,43 @@ function CombatEngine.RequestUltimate(battleId: string, slot: number): UltimateR
 	if unit == nil or not unit.Alive then
 		return "InvalidSlot"
 	end
+	-- Slots já usados na fila (acionador ou parceiro reservado de uma dupla).
+	local reserved: { [number]: boolean } = {}
+	for _, request in battle.ManualQueue do
+		reserved[request.Slot] = true
+		if request.PartnerSlot ~= nil then
+			reserved[request.PartnerSlot] = true
+		end
+	end
+	if reserved[slot] == true then
+		return "Duplicate"
+	end
 	local ultimate = unit.Setup.Ultimate
 	if ultimate == nil or unit.Energy < ultimate.EnergyCost then
+		-- Clique no PARCEIRO (energia >= fração) de uma dupla com acionador de energia cheia: o pedido vai
+		-- para o acionador e o parceiro fica reservado.
+		local duo, activatorSlot, partnerSlot = previewClick(battle, slot, reserved)
+		if duo ~= nil and activatorSlot ~= nil and partnerSlot == slot then
+			table.insert(battle.ManualQueue, { Slot = activatorSlot, PartnerSlot = partnerSlot })
+			return "Queued"
+		end
+		-- Parceiro legítimo cuja dupla foi trocada pela Ultimate solo (regra do Interrupt): não é sinal de abuso.
+		if DuoCatalog.Preview(slot, duoMembers(battle, reserved), nil) ~= nil then
+			return "Blocked"
+		end
 		return "NoEnergy"
 	end
 	if not canAct(unit) or unit.Statuses[SILENCE] ~= nil then
 		return "Blocked"
 	end
-	if table.find(battle.ManualQueue, slot) ~= nil then
-		return "Duplicate"
+	-- Dupla pronta: o servidor decide soltar a combinada (mesma função do HUD). O pedido vai para o
+	-- acionador (o próprio clicado, que aqui tem energia cheia) e o parceiro fica reservado.
+	local _, activatorSlot, partnerSlot = previewClick(battle, slot, reserved)
+	if activatorSlot == slot then
+		table.insert(battle.ManualQueue, { Slot = slot, PartnerSlot = partnerSlot })
+	else
+		table.insert(battle.ManualQueue, { Slot = slot, PartnerSlot = nil })
 	end
-	table.insert(battle.ManualQueue, slot)
 	return "Queued"
 end
 
