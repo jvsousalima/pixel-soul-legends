@@ -42,6 +42,8 @@ local services: { NamedService } = {
 	{ Name = "CodeService", Service = require("./Systems/CodeService") },
 	{ Name = "CombatEngine", Service = require("./Systems/CombatEngine") },
 	{ Name = "ModeManagerService", Service = require("./Systems/ModeManagerService") },
+	-- World (constrói lobby e arenas no Init, antes de qualquer perfil carregar)
+	{ Name = "ArenaBuilderService", Service = require("./World/ArenaBuilderService") },
 	-- Sempre por último (ver cabeçalho).
 	{ Name = "DataService", Service = require("./Core/DataService") },
 }

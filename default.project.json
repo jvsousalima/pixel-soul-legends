@@ -1,6 +1,9 @@
 {
 	"name": "pixel-soul-legends",
-	"globIgnorePaths": ["**/.gitkeep", "**/*.spec.luau"],
+	"globIgnorePaths": [
+		"**/.gitkeep",
+		"**/*.spec.luau"
+	],
 	"tree": {
 		"$className": "DataModel",
 		"ReplicatedStorage": {
@@ -25,6 +28,25 @@
 				"Client": {
 					"$path": "src/client"
 				}
+			}
+		},
+		"Workspace": {
+			"$className": "Workspace",
+			"$properties": {
+				"PlayerScriptsUseInputActionSystem": "Enabled",
+				"StreamingEnabled": true
+			}
+		},
+		"Lighting": {
+			"$className": "Lighting",
+			"$properties": {
+				"Technology": "Future"
+			}
+		},
+		"StarterGui": {
+			"$className": "StarterGui",
+			"$properties": {
+				"ScreenOrientation": "LandscapeSensor"
 			}
 		}
 	}

@@ -1,0 +1,59 @@
+{
+	"name": "pixel-soul-legends-play-test",
+	"globIgnorePaths": [
+		"**/.gitkeep",
+		"**/*.spec.luau"
+	],
+	"tree": {
+		"$className": "DataModel",
+		"ReplicatedStorage": {
+			"$className": "ReplicatedStorage",
+			"Shared": {
+				"$path": "../../src/shared"
+			}
+		},
+		"ServerScriptService": {
+			"$className": "ServerScriptService",
+			"Server": {
+				"$path": "../../src/server"
+			},
+			"ServerPackages": {
+				"$path": "../../ServerPackages"
+			},
+			"LiveTestServer": {
+				"$path": "live_test.server.luau"
+			}
+		},
+		"StarterPlayer": {
+			"$className": "StarterPlayer",
+			"StarterPlayerScripts": {
+				"$className": "StarterPlayerScripts",
+				"Client": {
+					"$path": "../../src/client"
+				},
+				"PlayControl": {
+					"$path": "play_control.client.luau"
+				}
+			}
+		},
+		"Workspace": {
+			"$className": "Workspace",
+			"$properties": {
+				"PlayerScriptsUseInputActionSystem": "Enabled",
+				"StreamingEnabled": true
+			}
+		},
+		"Lighting": {
+			"$className": "Lighting",
+			"$properties": {
+				"Technology": "Future"
+			}
+		},
+		"StarterGui": {
+			"$className": "StarterGui",
+			"$properties": {
+				"ScreenOrientation": "LandscapeSensor"
+			}
+		}
+	}
+}

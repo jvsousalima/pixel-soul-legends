@@ -1,0 +1,436 @@
+--!strict
+--[[
+	StateController.luau — Store reativa do cliente (Fase 3, Orquestrador).
+
+	- Única fonte do perfil, sessão e batalha no cliente. Só reflete o servidor: nenhuma regra de jogo.
+	- Patches que chegam antes do InitialState ficam na fila e são aplicados em ordem. Toda mutação do
+	  servidor empurra a seção, então a fila termina exatamente no estado mais recente.
+	- Pacotes de combate que chegam antes da resposta do StartBattle também esperam na fila.
+	- O HP aqui é derivado dos eventos (Attack/StatusTick/Heal), só para exibição.
+]]
+
+local UserInputService = game:GetService("UserInputService")
+local Workspace = game:GetService("Workspace")
+
+local Types = require("@game/ReplicatedStorage/Shared/Types")
+local GameConstants = require("@game/ReplicatedStorage/Shared/Constants/GameConstants")
+local NetworkSchema = require("@game/ReplicatedStorage/Shared/Modules/NetworkSchema")
+local Signal = require("@game/ReplicatedStorage/Shared/Modules/Signal")
+local ClientTypes = require("../ClientTypes")
+local NetworkClient = require("./NetworkClient")
+
+type BattleView = ClientTypes.BattleView
+type CombatantState = ClientTypes.CombatantState
+
+local TRAINING_STAGE_ID = "training_dummy"
+local INITIAL_STATE_RETRY_SECONDS = 5
+local MAX_PENDING_TICKS = 64
+local ULTIMATE_DEBOUNCE_SECONDS = 0.5
+local ACTIVITY_PING_SECONDS = 30
+local MAX_PING_INPUTS = 500
+
+local profile: Types.ClientProfileView? = nil
+local session: Types.SessionView? = nil
+local offline: Types.OfflinePreview? = nil
+local pendingPatches: { Types.ProfilePatch } = {}
+
+local battle: BattleView? = nil
+local pendingTicks: { Types.CombatTickPacket } = {}
+-- true depois de LeaveBattle: um Auto-Continue que o servidor já tinha iniciado é recusado.
+local stayInLobby = false
+local ultimateSentAt: { [number]: number } = {}
+
+local ready: Signal.Signal<> = Signal.new()
+local sectionChanged: Signal.Signal<Types.ProfileSection> = Signal.new()
+local sessionChanged: Signal.Signal<Types.SessionView> = Signal.new()
+local offlineChanged: Signal.Signal<> = Signal.new()
+local battleStarted: Signal.Signal<BattleView> = Signal.new()
+local combatEvent: Signal.Signal<BattleView, Types.CombatEvent> = Signal.new()
+local battleEnded: Signal.Signal<BattleView, ClientTypes.BattleResultView> = Signal.new()
+local battleClosed: Signal.Signal<> = Signal.new()
+local notified: Signal.Signal<Types.Notification> = Signal.new()
+local rewardReceived: Signal.Signal<Types.RewardPopup> = Signal.new()
+local badgeAwarded: Signal.Signal<NetworkSchema.BadgeAwardedPayload> = Signal.new()
+
+-- =====================================================================
+-- Perfil
+-- =====================================================================
+
+local function upsert(target: { [string]: any }, entries: { any }, removed: { string })
+	for _, entry in entries do
+		target[entry.Uid] = entry
+	end
+	for _, uid in removed do
+		target[uid] = nil
+	end
+end
+
+local function applyPatch(target: Types.ClientProfileView, patch: Types.ProfilePatch)
+	if patch.Section == "Inventory" then
+		local delta = patch.Value :: Types.InventoryDelta
+		local inventory = target.Inventory
+		upsert(inventory.Heroes :: any, delta.HeroesUpsert :: any, delta.HeroesRemoved)
+		upsert(inventory.Pets :: any, delta.PetsUpsert :: any, delta.PetsRemoved)
+		upsert(inventory.Gear :: any, delta.GearUpsert :: any, delta.GearRemoved)
+		upsert(inventory.Crests :: any, delta.CrestsUpsert :: any, delta.CrestsRemoved)
+	else
+		-- As demais seções chegam inteiras, com o mesmo nome do campo em ClientProfileView.
+		(target :: any)[patch.Section] = patch.Value
+	end
+	sectionChanged:Fire(patch.Section :: Types.ProfileSection)
+end
+
+local function onProfilePatch(patch: Types.ProfilePatch)
+	local current = profile
+	if current == nil then
+		table.insert(pendingPatches, patch)
+		return
+	end
+	applyPatch(current, patch)
+end
+
+local function getProfile(): Types.ClientProfileView
+	local current = profile
+	assert(current ~= nil, "StateController.GetProfile antes de Ready")
+	return current
+end
+
+local function getSession(): Types.SessionView
+	local current = session
+	assert(current ~= nil, "StateController.GetSession antes de Ready")
+	return current
+end
+
+local function loadInitialState()
+	while profile == nil do
+		local response = NetworkClient.GetInitialState()
+		if response.Ok then
+			local data = response.Data
+			-- Um SessionUpdate recebido durante a espera é mais novo que o do InitialState.
+			session = session or data.Session
+			offline = data.Offline
+			profile = data.Profile
+			local queued = pendingPatches
+			pendingPatches = {}
+			for _, patch in queued do
+				applyPatch(data.Profile, patch)
+			end
+			ready:Fire()
+		else
+			task.wait(INITIAL_STATE_RETRY_SECONDS)
+		end
+	end
+end
+
+-- =====================================================================
+-- Batalha
+-- =====================================================================
+
+local function addCombatant(view: BattleView, snapshot: Types.CombatantSnapshot)
+	view.Combatants[snapshot.Slot] = {
+		Snapshot = snapshot,
+		Hp = snapshot.Hp,
+		Energy = snapshot.Energy,
+		Alive = snapshot.Hp > 0,
+		Statuses = {},
+	}
+end
+
+local function changeHp(view: BattleView, slot: number, delta: number)
+	local combatant = view.Combatants[slot]
+	if combatant ~= nil then
+		combatant.Hp = math.clamp(combatant.Hp + delta, 0, combatant.Snapshot.MaxHp)
+	end
+end
+
+local function clearTelegraphOf(view: BattleView, slot: number)
+	local telegraph = view.Telegraph
+	if telegraph ~= nil and telegraph.Source == slot then
+		view.Telegraph = nil
+	end
+end
+
+local function applyCombatEvent(view: BattleView, event: Types.CombatEvent)
+	if event.Kind == "WaveStart" then
+		for slot in view.Combatants do
+			if slot >= GameConstants.Team.FirstEnemySlot then
+				view.Combatants[slot] = nil
+			end
+		end
+		for _, snapshot in event.Enemies do
+			addCombatant(view, snapshot)
+		end
+		view.Wave = event.Wave
+		view.TotalWaves = event.TotalWaves
+		view.Telegraph = nil
+	elseif event.Kind == "Attack" then
+		changeHp(view, event.Target, -event.Damage)
+	elseif event.Kind == "Heal" then
+		changeHp(view, event.Target, event.Amount)
+	elseif event.Kind == "StatusTick" then
+		changeHp(view, event.Target, if event.Effect == "Regen" then event.Amount else -event.Amount)
+	elseif event.Kind == "Ultimate" or event.Kind == "Interrupted" then
+		-- O golpe carregado saiu ou foi interrompido: a janela fechou.
+		clearTelegraphOf(view, event.Source)
+	elseif event.Kind == "StatusApplied" then
+		local combatant = view.Combatants[event.Target]
+		if combatant ~= nil then
+			combatant.Statuses[event.Effect] = true
+		end
+	elseif event.Kind == "StatusExpired" then
+		local combatant = view.Combatants[event.Target]
+		if combatant ~= nil then
+			combatant.Statuses[event.Effect] = nil
+		end
+	elseif event.Kind == "Energy" then
+		local combatant = view.Combatants[event.Slot]
+		if combatant ~= nil then
+			combatant.Energy = event.Energy
+		end
+	elseif event.Kind == "Telegraph" then
+		view.Telegraph = {
+			Source = event.Source,
+			SkillId = event.SkillId,
+			StartedAt = os.clock(),
+			DurationSeconds = event.WindowTicks * view.TickSeconds,
+		}
+	elseif event.Kind == "Death" then
+		local combatant = view.Combatants[event.Slot]
+		if combatant ~= nil then
+			combatant.Alive = false
+			combatant.Hp = 0
+			combatant.Statuses = {}
+		end
+		clearTelegraphOf(view, event.Slot)
+	elseif event.Kind == "BattleEnd" then
+		view.Phase = "Result"
+		view.Telegraph = nil
+		view.Result = { Victory = event.Victory, Stars = event.Stars, Reward = event.Reward }
+	end
+end
+
+local function playTick(view: BattleView, packet: Types.CombatTickPacket)
+	for _, event in packet.Events do
+		if battle ~= view or view.Phase ~= "Running" then
+			return -- um listener saiu da batalha, ou ela já terminou
+		end
+		applyCombatEvent(view, event)
+		combatEvent:Fire(view, event)
+		local result = view.Result
+		if event.Kind == "BattleEnd" and result ~= nil then
+			battleEnded:Fire(view, result)
+		end
+	end
+end
+
+local function onCombatTick(packet: Types.CombatTickPacket)
+	local view = battle
+	if view ~= nil and view.BattleId == packet.BattleId then
+		playTick(view, packet)
+		return
+	end
+	if stayInLobby then
+		return
+	end
+	table.insert(pendingTicks, packet)
+	if #pendingTicks > MAX_PENDING_TICKS then
+		table.remove(pendingTicks, 1)
+	end
+end
+
+local function beginBattle(packet: Types.BattleStartPacket)
+	local view: BattleView = {
+		BattleId = packet.BattleId,
+		StageId = packet.StageId,
+		ArenaThemeId = packet.ArenaThemeId,
+		TickSeconds = packet.TickSeconds,
+		Phase = "Running",
+		IsTraining = packet.StageId == TRAINING_STAGE_ID,
+		Wave = packet.Wave,
+		TotalWaves = packet.TotalWaves,
+		Combatants = {},
+		Telegraph = nil,
+		Result = nil,
+	}
+	for _, snapshot in packet.Allies do
+		addCombatant(view, snapshot)
+	end
+	for _, snapshot in packet.Enemies do
+		addCombatant(view, snapshot)
+	end
+	battle = view
+	table.clear(ultimateSentAt)
+	battleStarted:Fire(view)
+
+	local queued = pendingTicks
+	pendingTicks = {}
+	for _, tick in queued do
+		if tick.BattleId == view.BattleId then
+			playTick(view, tick)
+		end
+	end
+end
+
+-- BattleStart só chega por evento no Auto-Continue (o início manual volta na resposta do Request).
+local function onBattleStart(packet: Types.BattleStartPacket)
+	if stayInLobby then
+		NetworkClient.RetreatBattle(packet.BattleId)
+		return
+	end
+	beginBattle(packet)
+end
+
+local function startBattle(stageId: string): Types.Response<Types.BattleStartPacket>
+	local wasInLobby = stayInLobby
+	stayInLobby = false
+	local response = NetworkClient.StartBattle(stageId)
+	if response.Ok then
+		beginBattle(response.Data)
+	elseif battle == nil then
+		stayInLobby = wasInLobby
+	end
+	return response
+end
+
+local function leaveBattle()
+	local view = battle
+	if view == nil then
+		return
+	end
+	stayInLobby = true
+	battle = nil
+	pendingTicks = {}
+	battleClosed:Fire()
+	-- Encerra a batalha ou, na tela de resultado, cancela o Auto-Continue pendente no servidor.
+	task.spawn(NetworkClient.RetreatBattle, view.BattleId)
+end
+
+local function useUltimate(slot: number): boolean
+	local view = battle
+	if view == nil or view.Phase ~= "Running" then
+		return false
+	end
+	local combatant = view.Combatants[slot]
+	if combatant == nil or not combatant.Alive or combatant.Energy < combatant.Snapshot.MaxEnergy then
+		return false
+	end
+	local now = os.clock()
+	if now - (ultimateSentAt[slot] or 0) < ULTIMATE_DEBOUNCE_SECONDS then
+		return false
+	end
+	ultimateSentAt[slot] = now
+	NetworkClient.UseUltimate(view.BattleId, slot)
+	return true
+end
+
+-- =====================================================================
+-- Telemetria passiva de atividade (sinal auxiliar do AntiAbuseService)
+-- =====================================================================
+
+local function runActivityPing()
+	local inputs = 0
+	UserInputService.InputBegan:Connect(function(input: InputObject)
+		if input.UserInputType ~= Enum.UserInputType.Focus then
+			inputs += 1
+		end
+	end)
+	while true do
+		task.wait(ACTIVITY_PING_SECONDS)
+		local count = math.min(inputs, MAX_PING_INPUTS)
+		inputs = 0
+		if count > 0 and profile ~= nil then
+			NetworkClient.SendActivityPing(count)
+		end
+	end
+end
+
+-- =====================================================================
+-- API
+-- =====================================================================
+
+local StateController: ClientTypes.StateControllerApi = {
+	-- Conecta nos Signals do NetworkClient antes de ele ligar os RemoteEvents.
+	Init = function()
+		NetworkClient.ProfilePatch:Connect(onProfilePatch)
+		NetworkClient.CombatTick:Connect(onCombatTick)
+		NetworkClient.BattleStart:Connect(onBattleStart)
+		NetworkClient.SessionUpdate:Connect(function(view: Types.SessionView)
+			session = view
+			if profile ~= nil then
+				sessionChanged:Fire(view)
+			end
+		end)
+		NetworkClient.Notify:Connect(function(notification: Types.Notification)
+			notified:Fire(notification)
+		end)
+		NetworkClient.RewardPopup:Connect(function(popup: Types.RewardPopup)
+			rewardReceived:Fire(popup)
+		end)
+		NetworkClient.BadgeAwarded:Connect(function(payload: NetworkSchema.BadgeAwardedPayload)
+			badgeAwarded:Fire(payload)
+		end)
+	end,
+
+	Start = function()
+		task.spawn(loadInitialState)
+		task.spawn(runActivityPing)
+	end,
+
+	IsReady = function()
+		return profile ~= nil
+	end,
+	WaitUntilReady = function()
+		if profile == nil then
+			ready:Wait()
+		end
+	end,
+	GetProfile = getProfile,
+	GetSession = getSession,
+	GetOffline = function()
+		return offline
+	end,
+	GetBattle = function()
+		return battle
+	end,
+	ServerNow = function()
+		return math.floor(Workspace:GetServerTimeNow())
+	end,
+	OwnsGamepass = function(key)
+		return getProfile().Monetization.OwnedGamepasses[key] == true
+	end,
+	MaxBattleSpeed = function()
+		if getProfile().Monetization.OwnedGamepasses.SpeedBoost == true then
+			return GameConstants.Speed.GamepassMaxSpeed
+		end
+		return GameConstants.Speed.FreeMaxSpeed
+	end,
+
+	StartBattle = startBattle,
+	LeaveBattle = leaveBattle,
+	UseUltimate = useUltimate,
+	UpdateSettings = function(changes)
+		return NetworkClient.UpdateSettings(changes)
+	end,
+	ClaimOffline = function()
+		local response = NetworkClient.ClaimOfflineRewards()
+		if response.Ok or response.Error == "RequirementNotMet" then
+			offline = nil
+			offlineChanged:Fire()
+		end
+		return response
+	end,
+
+	Ready = ready,
+	SectionChanged = sectionChanged,
+	SessionChanged = sessionChanged,
+	OfflineChanged = offlineChanged,
+	BattleStarted = battleStarted,
+	CombatEvent = combatEvent,
+	BattleEnded = battleEnded,
+	BattleClosed = battleClosed,
+	Notified = notified,
+	RewardReceived = rewardReceived,
+	BadgeAwarded = badgeAwarded,
+}
+
+return StateController

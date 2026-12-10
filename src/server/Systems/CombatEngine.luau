@@ -375,6 +375,8 @@ local function killUnit(battle: Battle, unit: Unit)
 end
 
 -- Aplica dano já calculado (escudo primeiro). Retorna o dano que de fato atingiu o HP.
+-- NÃO mata: quem chama emite o evento do golpe e depois chama settleDeath, para o cliente receber
+-- sempre o golpe antes do evento Death.
 local function inflict(battle: Battle, target: Unit, amount: number): number
 	local remaining = amount
 	local shield = target.Statuses[SHIELD]
@@ -387,13 +389,14 @@ local function inflict(battle: Battle, target: Unit, amount: number): number
 			emit(battle, { Kind = "StatusExpired", Target = target.Slot, Effect = "Shield" })
 		end
 	end
-	if remaining > 0 then
-		target.Hp -= remaining
-		if target.Hp <= 0 then
-			killUnit(battle, target)
-		end
-	end
+	target.Hp -= remaining
 	return remaining
+end
+
+local function settleDeath(battle: Battle, target: Unit)
+	if target.Hp <= 0 then
+		killUnit(battle, target)
+	end
 end
 
 local function dealDamage(battle: Battle, source: Unit, target: Unit, power: number, bonus: number)
@@ -417,6 +420,7 @@ local function dealDamage(battle: Battle, source: Unit, target: Unit, power: num
 		IsCrit = isCrit,
 		Effectiveness = effectiveness,
 	})
+	settleDeath(battle, target)
 	if target.Alive then
 		gainEnergy(target, COMBAT.EnergyOnHitTaken)
 	end
@@ -666,13 +670,15 @@ local function tickStatuses(battle: Battle, units: { Unit })
 			if status.Elapsed % CombatMath.Tuning.StatusIntervalTicks == 0 then
 				if effectId == "Burn" then
 					local amount = math.max(1, math.floor(status.Magnitude * status.SourceAttack))
-					emit(battle, { Kind = "StatusTick", Target = unit.Slot, Effect = effectId, Amount = amount })
-					inflict(battle, unit, amount)
+					local dealt = inflict(battle, unit, amount)
+					emit(battle, { Kind = "StatusTick", Target = unit.Slot, Effect = effectId, Amount = dealt })
+					settleDeath(battle, unit)
 				elseif effectId == "Poison" then
 					local factor = if unit.Setup.IsBoss then CombatMath.Tuning.BossPoisonFactor else 1
 					local amount = math.max(1, math.floor(status.Magnitude * unit.MaxHp * factor))
-					emit(battle, { Kind = "StatusTick", Target = unit.Slot, Effect = effectId, Amount = amount })
-					inflict(battle, unit, amount)
+					local dealt = inflict(battle, unit, amount)
+					emit(battle, { Kind = "StatusTick", Target = unit.Slot, Effect = effectId, Amount = dealt })
+					settleDeath(battle, unit)
 				elseif effectId == "Regen" then
 					local amount = math.max(1, math.floor(status.Magnitude * status.SourceAttack))
 					local healed = math.min(amount, math.floor(unit.MaxHp - unit.Hp))

@@ -33,6 +33,31 @@ local actions: { [string]: (player: Player, argument: any) -> any } = {
 		end
 		return true
 	end,
+	-- Libera a campanha até `Stage` (índice global) com o time no nível pedido.
+	JumpTo = function(player, argument: { Stage: number, HeroLevel: number })
+		local profile = DataService.GetProfile(player)
+		assert(profile ~= nil, "sem perfil")
+		profile.Account.HighestStageCleared = argument.Stage
+		profile.Account.HighestChapterCleared = argument.Stage // 10
+		for _, uid in profile.Team.HeroUids do
+			local hero = profile.Inventory.Heroes[uid]
+			if hero ~= nil then
+				hero.Level = argument.HeroLevel
+			end
+		end
+		DataService.PushSection(player, "Inventory")
+		DataService.PushSection(player, "Account")
+		return true
+	end,
+	GiveCurrency = function(player, argument: { Gold: number, BoundGems: number, PremiumGems: number })
+		local profile = DataService.GetProfile(player)
+		assert(profile ~= nil, "sem perfil")
+		profile.Currencies.Gold += argument.Gold
+		profile.Currencies.BoundGems += argument.BoundGems
+		profile.Currencies.PremiumGems += argument.PremiumGems
+		DataService.PushSection(player, "Currencies")
+		return true
+	end,
 	SimulateOffline = function(player, seconds: number)
 		local profile = DataService.GetProfile(player)
 		assert(profile ~= nil, "sem perfil")
