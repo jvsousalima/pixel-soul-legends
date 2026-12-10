@@ -2,7 +2,7 @@
 --[[
 	PanelManager.luau — Abre, fecha e empilha os painéis (Agente 5).
 
-	- Uma janela só (moldura de latão) hospeda o conteúdo do painel do topo da pilha; os painéis são
+	- Uma janela só (moldura dourada) hospeda o conteúdo do painel do topo da pilha; os painéis são
 	  montados na 1ª abertura (Mount) e depois só alternam Visible. Abrir um painel por cima de outro
 	  (Open sem Replace) empilha; Voltar/B/Backspace/toque fora desempilha.
 	- Enquanto a pilha não está vazia: contextos Menu+Block ligados (sem andar) e controles de toque
@@ -245,16 +245,25 @@ function PanelManager.Init(root: Frame, scrimRoot: Frame)
 	local headerHeight = math.max(Theme.Metric.HeaderHeight, 60)
 	local header: Frame = New("Frame", {
 		Name = "Header",
-		BackgroundTransparency = 1,
 		Size = UDim2.new(1, 0, 0, headerHeight),
+		BackgroundColor3 = Theme.Color.Brass,
+		BackgroundTransparency = 0,
+		BorderSizePixel = 0,
 	}, frame.Content)
+	-- Faixa de título dourada com brilho no topo e fio de tinta embaixo.
+	New("Frame", {
+		Name = "BandHighlight",
+		BackgroundColor3 = Theme.Color.BrassHi,
+		BorderSizePixel = 0,
+		Size = UDim2.new(1, 0, 0, 4),
+	}, header)
 	titleLabel = PixelComponents.Label(header, "", "Title", {
 		Name = "Title",
 		Position = UDim2.fromOffset(12, 0),
 		Size = UDim2.new(1, -230, 1, 0),
 		TextSize = Theme.TextSize.Large,
 		Truncate = true,
-		Color = Theme.Color.BrassHi,
+		Color = Theme.Color.Ink,
 	})
 	backButton = PixelComponents.PixelButton(header, {
 		Text = "Voltar",
@@ -284,12 +293,12 @@ function PanelManager.Init(root: Frame, scrimRoot: Frame)
 	close.Label.FontFace = Theme.Font.BodyBold
 	close.Label.TextSize = Theme.TextSize.Heading
 	closeHandle = close
-	-- Divisória de latão sob o cabeçalho.
+	-- Fio de tinta sob a faixa de título.
 	New("Frame", {
 		Name = "Divider",
-		BackgroundColor3 = Theme.Color.BrassDark,
+		BackgroundColor3 = Theme.Color.Ink,
 		Position = UDim2.fromOffset(0, headerHeight),
-		Size = UDim2.new(1, 0, 0, 2),
+		Size = UDim2.new(1, 0, 0, 4),
 	}, frame.Content)
 	bodyHolder = New("Frame", {
 		Name = "Body",

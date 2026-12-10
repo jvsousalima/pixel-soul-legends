@@ -69,7 +69,7 @@ local SERVER_TEXT_CODES: { [string]: boolean } = {
 
 local FIXED_TEXT: { [string]: string } = {
 	RateLimited = "Aguarde um instante e tente de novo.",
-	Busy = "Aguarde um instante e tente de novo.",
+	Busy = "Já há uma batalha ou ação em andamento. Aguarde um instante.",
 	InvalidPayload = "Pedido inválido.",
 	NotReady = "O jogo ainda está carregando. Tente em instantes.",
 	Duplicate = "Esse pedido já foi processado.",
@@ -252,6 +252,12 @@ end
 
 local showNextPopup: () -> ()
 
+-- O palco roda sempre atrás da UI; só a tela de resultado segura os popups de recompensa.
+local function holdPopups(): boolean
+	local view = StateController.GetBattle()
+	return view ~= nil and view.Phase == "Result"
+end
+
 local function showPopupModal(popup: Types.RewardPopup)
 	-- Heróis e pets viram retratos; o resto segue como linhas de texto.
 	local units: { string } = {}
@@ -276,7 +282,7 @@ local function showPopupModal(popup: Types.RewardPopup)
 		OnClose = function()
 			popupOpen = false
 			-- Uma batalha começou com o popup aberto: volta para o começo da fila.
-			if not continued and StateController.GetBattle() ~= nil then
+			if not continued and holdPopups() then
 				table.insert(popupQueue, 1, popup)
 			end
 			task.defer(showNextPopup)
@@ -284,6 +290,8 @@ local function showPopupModal(popup: Types.RewardPopup)
 	})
 	if handle == nil then
 		popupOpen = false
+		-- Sem ModalHost: não descarta em silêncio, avisa por toast.
+		Toasts.Show("Success", summarize(popup))
 		return
 	end
 	AudioController.PlaySfx("Reward")
@@ -369,7 +377,7 @@ local function showPopupModal(popup: Types.RewardPopup)
 end
 
 showNextPopup = function()
-	if popupOpen or not ready or StateController.GetBattle() ~= nil then
+	if popupOpen or not ready or holdPopups() then
 		return
 	end
 	local popup = table.remove(popupQueue, 1)
@@ -382,6 +390,7 @@ end
 
 local function onRewardReceived(popup: Types.RewardPopup)
 	local inBattle = ready and StateController.GetBattle() ~= nil
+	local holding = ready and holdPopups()
 	if popup.Source == "Gacha" or popup.Source == "PaidGacha" then
 		Toasts.Show("Success", summarize(popup))
 		return
@@ -391,8 +400,8 @@ local function onRewardReceived(popup: Types.RewardPopup)
 		return
 	end
 	table.insert(popupQueue, popup)
-	if inBattle then
-		-- Nada cobre a batalha: o popup espera o lobby (BattleClosed). Só um toast curto.
+	if holding then
+		-- A tela de resultado está aberta: o popup espera ela fechar. Só um toast curto.
 		if popup.Source ~= "Badge" then
 			Toasts.Show("Success", summarize(popup), 2.5)
 		end
@@ -410,7 +419,7 @@ function Toasts.Init(root: Frame)
 		Name = "ToastStack",
 		BackgroundTransparency = 1,
 		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 12),
+		Position = UDim2.new(0.5, 0, 0, 150),
 		Size = UDim2.fromOffset(560, 0),
 		AutomaticSize = Enum.AutomaticSize.Y,
 	}, root)
@@ -445,6 +454,9 @@ function Toasts.Start()
 	end)
 	StateController.RewardReceived:Connect(onRewardReceived)
 	StateController.BattleClosed:Connect(function()
+		task.defer(showNextPopup)
+	end)
+	StateController.BattleStarted:Connect(function()
 		task.defer(showNextPopup)
 	end)
 end

@@ -6,6 +6,7 @@
 
 local Format = require("../src/client/UI/Format")
 local LayoutMath = require("../src/client/UI/LayoutMath")
+local InputGate = require("../src/client/UI/InputGate")
 
 local passed = 0
 local failed = 0
@@ -72,8 +73,10 @@ local pw, ph = LayoutMath.PanelSize(1112, 625, true)
 check("panel compact w", pw, 1088)
 check("panel compact h", ph, 609)
 local bw, bh = LayoutMath.PanelSize(1920, 1080, false)
-check("panel big w", bw, 1120)
-check("panel big h", bh, 640)
+check("panel big w", bw, 1040)
+check("panel big h", bh, 580)
+check("panel leaves stage visible w", bw < 1280, true)
+check("panel leaves stage visible h", bh < 720, true)
 check("columns", LayoutMath.Columns(700, 100, 8), 6)
 check("columns min", LayoutMath.Columns(10, 100, 8), 1)
 check("pages", LayoutMath.PageCount(0, 24), 1)
@@ -86,6 +89,49 @@ check("accent lower only", Format.HasAccentedCapital("códigos"), false)
 check("fallback font lower accent", Format.NeedsFallbackFont("Códigos e offline"), true)
 check("fallback font plain", Format.NeedsFallbackFont("Codigos"), false)
 check("display premium", Format.DisplayText("+5 PremiumGems"), "+5 Gemas Premium")
+
+-- Zonas do HUD (15% topo, 28% rodapé, 12% barra esquerda).
+check("zone top", LayoutMath.TopZone, 0.15)
+check("zone bottom", LayoutMath.BottomZone, 0.28)
+check("zone side", LayoutMath.SideBarZone, 0.12)
+for _, size in { { 667, 375 }, { 1544, 772 } } do
+	local scale = LayoutMath.ComputeScale(size[1], size[2])
+	local designH = size[2] / scale
+	local designW = size[1] / scale
+	local card = LayoutMath.HeroCardHeight(designH)
+	check(`card <= 28% {size[1]}x{size[2]}`, card <= designH * 0.28, true)
+	-- Barra esquerda: 5 botões no compacto, 7 no PC; cada um >= alvo de toque e cabendo na tela.
+	local count = if LayoutMath.IsCompact(size[1], size[2]) then 5 else 7
+	local side = LayoutMath.SideButtonSize(designH, count, 6, 96)
+	local touchDesign = LayoutMath.MinTouchDesign(scale)
+	check(`side button touch {size[1]}x{size[2]}`, side >= touchDesign, true)
+	check(`side bar fits {size[1]}x{size[2]}`, (side * count + 6 * (count - 1)) <= designH - designH * 0.15, true)
+	check(`side bar width zone {size[1]}x{size[2]}`, 96 <= designW * LayoutMath.SideBarZone + 40, true)
+end
+
+-- InputGate: modal, painel e campo de texto.
+local free = { ModalOpen = false, PanelOpen = false, TextFocused = false }
+check("gate ult free", InputGate.Allow("Ultimate", free), true)
+check("gate leave free", InputGate.Allow("Leave", free), true)
+check("gate ult panel", InputGate.Allow("Ultimate", { ModalOpen = false, PanelOpen = true, TextFocused = false }), true)
+check("gate leave panel", InputGate.Allow("Leave", { ModalOpen = false, PanelOpen = true, TextFocused = false }), false)
+check(
+	"gate ult modal",
+	InputGate.Allow("Ultimate", { ModalOpen = true, PanelOpen = false, TextFocused = false }),
+	false
+)
+check("gate auto modal", InputGate.Allow("Auto", { ModalOpen = true, PanelOpen = false, TextFocused = false }), false)
+check("gate panel modal", InputGate.Allow("Panel", { ModalOpen = true, PanelOpen = false, TextFocused = false }), false)
+check(
+	"gate text blocks panel",
+	InputGate.Allow("Panel", { ModalOpen = false, PanelOpen = false, TextFocused = true }),
+	false
+)
+check(
+	"gate text blocks ult",
+	InputGate.Allow("Ultimate", { ModalOpen = false, PanelOpen = false, TextFocused = true }),
+	false
+)
 
 print(`a5_ui_math: {passed} ok, {failed} falhas`)
 if failed > 0 then

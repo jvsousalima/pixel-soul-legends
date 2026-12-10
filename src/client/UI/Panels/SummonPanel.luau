@@ -24,6 +24,8 @@ local Requests = require("../Requests")
 local Format = require("../Format")
 local Lookup = require("../Lookup")
 local Theme = require("../Theme")
+local Viewport = require("../Viewport")
+local AssetRegistry = require("@game/ReplicatedStorage/Shared/Modules/AssetRegistry")
 
 type BannerDef = Types.BannerDef
 type SummonDrop = Types.SummonDrop
@@ -252,6 +254,8 @@ type Stage = {
 }
 
 local function buildStage(parent: Instance, onTap: () -> ()): Stage
+	local stageHeight = math.clamp(Viewport.PanelSize().Y - 220, 240, 380)
+	local bodySide = math.floor(stageHeight * 0.52)
 	local root: TextButton = New("TextButton", {
 		Name = "Stage",
 		BackgroundColor3 = Color.Deep,
@@ -259,7 +263,7 @@ local function buildStage(parent: Instance, onTap: () -> ()): Stage
 		Text = "",
 		AutoButtonColor = false,
 		ClipsDescendants = true,
-		Size = UDim2.new(1, 0, 0, 380),
+		Size = UDim2.new(1, 0, 0, stageHeight),
 		LayoutOrder = 1,
 	}, parent)
 	root.Activated:Connect(onTap)
@@ -331,9 +335,11 @@ local function buildStage(parent: Instance, onTap: () -> ()): Stage
 			Name = "Body",
 			BackgroundTransparency = 1,
 			AnchorPoint = Vector2.new(0.5, 0.5),
-			Position = UDim2.fromScale(0.5, 0.45),
-			Size = UDim2.fromOffset(230, 230),
+			Position = UDim2.fromOffset(0, 0),
+			Size = UDim2.fromOffset(bodySide, bodySide),
 		}, layer)
+		body.AnchorPoint = Vector2.new(0.5, 0)
+		body.Position = UDim2.new(0.5, 0, 0, 8)
 		local bodyScale: UIScale = New("UIScale", { Scale = 0.2 }, body)
 		SpriteRenderer.CreateSprite(body, drop.DefId, { Shiny = drop.IsShiny, Silhouette = mystery })
 		if mystery then
@@ -528,6 +534,122 @@ local function mount(content: GuiObject, trove: Trove.Trove)
 	end
 
 	local scroll = PixelComponents.ScrollArea(content, { Name = "SummonScroll", Gap = 10 })
+
+	-- Vitrine: banner do Eclipse com os dois heróis em destaque sobre as falésias.
+	local showcase: Frame = New("Frame", {
+		Name = "Showcase",
+		BackgroundColor3 = Color.Deep,
+		BorderSizePixel = 0,
+		ClipsDescendants = true,
+		Size = UDim2.new(1, 0, 0, 260),
+		LayoutOrder = 0,
+	}, scroll.Scroll)
+	-- Destaques da vitrine de HERÓIS (escolha de arte do produto). NÃO afetam as odds: as taxas vêm do
+	-- BannerCatalog e valem igualmente para todo o pool.
+	local FEATURED_HEROES: { { DefId: string, AnchorX: number } } = {
+		{ DefId = "void_chronarch", AnchorX = 0.22 },
+		{ DefId = "aurum_sentinel", AnchorX = 0.78 },
+	}
+	local heroLayer: Frame = New("Frame", {
+		Name = "HeroLayer",
+		BackgroundTransparency = 1,
+		Size = UDim2.fromScale(1, 1),
+	}, showcase)
+	-- Aba de pets: fundo neutro com o título do banner, sem herói nenhum.
+	local petLayer: Frame = New("Frame", {
+		Name = "PetLayer",
+		BackgroundColor3 = Color.Night,
+		BorderSizePixel = 0,
+		Size = UDim2.fromScale(1, 1),
+		Visible = false,
+	}, showcase)
+	local petTitle = PixelComponents.Label(petLayer, "", "Title", {
+		Size = UDim2.fromScale(1, 0.5),
+		TextSize = TextSize.Heading,
+		AlignX = Enum.TextXAlignment.Center,
+	})
+	PixelComponents.FitText(petTitle, TextSize.Heading, 8)
+	local petNote =
+		PixelComponents.Label(petLayer, "Sem destaques: as taxas abaixo valem para todos os pets do banner.", "Muted", {
+			Position = UDim2.fromScale(0, 0.5),
+			Size = UDim2.fromScale(1, 0.4),
+			TextSize = TextSize.Small,
+			AlignX = Enum.TextXAlignment.Center,
+			Wrap = true,
+		})
+	PixelComponents.FitText(petNote, TextSize.Small, 8)
+	local backdrop = AssetRegistry.GetBackdrop("eclipse_rivals")
+	if backdrop ~= nil and backdrop.Image ~= "" then
+		New("ImageLabel", {
+			Name = "Banner",
+			BackgroundTransparency = 1,
+			Image = backdrop.Image,
+			ScaleType = Enum.ScaleType.Crop,
+			ResampleMode = Enum.ResamplerMode.Pixelated,
+			Size = UDim2.fromScale(1, 1),
+		}, heroLayer)
+	else
+		local fallback: Frame = New("Frame", {
+			Name = "BannerFallback",
+			BackgroundColor3 = Color.Night,
+			Size = UDim2.fromScale(1, 1),
+		}, heroLayer)
+		New("UIGradient", {
+			Color = ColorSequence.new(Color.SurfaceHi, Color.Deep),
+			Rotation = 90,
+		}, fallback)
+	end
+	local featuredTags: { TextLabel } = {}
+	local function featured(defId: string, anchorX: number, label: string)
+		local holder: Frame = New("Frame", {
+			Name = "Featured_" .. defId,
+			BackgroundTransparency = 1,
+			AnchorPoint = Vector2.new(0.5, 1),
+			Position = UDim2.new(anchorX, 0, 1, -34),
+			Size = UDim2.fromScale(0.3, 0.82),
+		}, heroLayer)
+		SpriteRenderer.CreateSprite(holder, defId, nil)
+		local tag = PixelComponents.Label(heroLayer, label, "Title", {
+			AnchorPoint = Vector2.new(0.5, 1),
+			Position = UDim2.new(anchorX, 0, 1, -6),
+			Size = UDim2.new(0.4, 0, 0, 26),
+			TextSize = TextSize.Small,
+			AlignX = Enum.TextXAlignment.Center,
+			Truncate = true,
+		})
+		tag.ZIndex = 4
+		table.insert(featuredTags, tag)
+	end
+	for _, item in FEATURED_HEROES do
+		featured(item.DefId, item.AnchorX, Lookup.NameOf(item.DefId))
+	end
+	local fairness = PixelComponents.Label(
+		heroLayer,
+		"Heróis em destaque não têm bônus de chance. As taxas abaixo valem para toda a vitrine.",
+		"Body",
+		{
+			AnchorPoint = Vector2.new(0.5, 0),
+			Position = UDim2.new(0.5, 0, 0, 6),
+			Size = UDim2.new(0.8, 0, 0, 44),
+			TextSize = TextSize.Small,
+			AlignX = Enum.TextXAlignment.Center,
+			Wrap = true,
+		}
+	)
+	fairness.ZIndex = 5
+	fairness.BackgroundTransparency = 0.35
+	fairness.BackgroundColor3 = Color.Ink
+	fairness.AutomaticSize = Enum.AutomaticSize.None
+	fairness.Size = UDim2.new(0.9, 0, 0, 44)
+	PixelComponents.FitText(fairness, TextSize.Small, 8)
+	local function updateShowcase()
+		local banner = BannerCatalog.ById[bannerId]
+		local isPet = banner ~= nil and banner.Kind == "Pet"
+		heroLayer.Visible = not isPet
+		petLayer.Visible = isPet
+		petTitle.Text = if banner ~= nil then banner.Name else ""
+	end
+	updateShowcase()
 	local tabs = PixelComponents.Tabs(scroll.Scroll, {
 		Tabs = (function(): { PixelComponents.TabSpec }
 			local list: { PixelComponents.TabSpec } = {}
@@ -541,6 +663,7 @@ local function mount(content: GuiObject, trove: Trove.Trove)
 		LayoutOrder = 1,
 		OnSelect = function(id: string)
 			bannerId = id
+			updateShowcase()
 			invalidate()
 		end,
 	})
@@ -602,6 +725,20 @@ local function mount(content: GuiObject, trove: Trove.Trove)
 		SortOrder = Enum.SortOrder.LayoutOrder,
 		VerticalAlignment = Enum.VerticalAlignment.Center,
 	}, buyRow)
+	-- Compacto (celular): banner baixo e botões de compra logo abaixo, visíveis sem rolar.
+	local function layoutCompact()
+		local compact = Viewport.IsCompact()
+		showcase.Size = UDim2.new(1, 0, 0, if compact then 96 else 260)
+		buyRow.LayoutOrder = if compact then 1 else 3
+		tabs.Root.LayoutOrder = if compact then 2 else 1
+		info.Root.LayoutOrder = if compact then 3 else 2
+		for _, tag in featuredTags do
+			tag.Visible = not compact
+		end
+		fairness.Size = UDim2.new(0.9, 0, 0, if compact then 40 else 44)
+	end
+	layoutCompact()
+	trove:Add(Viewport.Changed:Connect(layoutCompact))
 	local currencyButton: PixelComponents.ButtonHandle
 	local singleButton: PixelComponents.ButtonHandle
 	local multiButton: PixelComponents.ButtonHandle
@@ -666,10 +803,10 @@ local function mount(content: GuiObject, trove: Trove.Trove)
 		VerticalAlignment = Enum.VerticalAlignment.Center,
 	}, row2)
 	PixelComponents.PixelButton(row2, {
-		Text = "Probabilidades",
+		Text = "Chances",
 		Variant = "Secondary",
 		IconKey = "Question",
-		Size = UDim2.fromOffset(240, 52),
+		Size = UDim2.fromOffset(220, 52),
 		LayoutOrder = 1,
 		OnClick = function()
 			openOdds(currentBanner())

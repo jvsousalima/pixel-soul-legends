@@ -201,7 +201,7 @@ local function mount(content: GuiObject, trove: Trove.Trove)
 			Size = UDim2.fromOffset(140, 48),
 			OnClick = function()
 				Requests.Run(play, function()
-					return StateController.StartBattle(stage.Id)
+					return Requests.StartStage(stage.Id)
 				end, nil, nil)
 			end,
 		})

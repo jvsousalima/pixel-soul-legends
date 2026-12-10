@@ -33,7 +33,13 @@ local function skillLine(label: string, skill: Types.SkillDef): Line
 	return { Text = `{label}: {skill.Name}{suffix}. {skill.Description}`, Kind = "Muted" }
 end
 
-function UnitInfo.Hero(instance: Types.HeroInstance): { Line }
+-- showAwakened: pré-visualiza a forma despertada (ou a base) independente do estado atual do herói.
+function UnitInfo.Hero(instance: Types.HeroInstance, showAwakened: boolean?): { Line }
+	if showAwakened ~= nil and showAwakened ~= instance.Awakened then
+		local copy: Types.HeroInstance = table.clone(instance)
+		copy.Awakened = showAwakened
+		return UnitInfo.Hero(copy, nil)
+	end
 	local def = HeroCatalog.ById[instance.HeroId]
 	if def == nil then
 		return {}

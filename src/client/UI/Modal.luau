@@ -229,6 +229,10 @@ function Modal.Open(options: ModalOptions): ModalHandle?
 end
 
 -- Fecha todos os modais abertos (ex.: começou uma batalha).
+function Modal.AnyOpen(): boolean
+	return next(openHandles) ~= nil
+end
+
 function Modal.CloseAll()
 	local list: { any } = {}
 	for handle in openHandles do

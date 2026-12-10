@@ -140,9 +140,34 @@ function PixelComponents.Label(parent: Instance?, text: string, kind: LabelKind,
 		end
 		applyFont()
 		label:GetPropertyChangedSignal("Text"):Connect(applyFont)
+		-- Sombra dura de tinta (contorno de 2 px) para ler sobre o palco.
+		New("UIStroke", {
+			Color = Color.Ink,
+			Thickness = 2,
+			ApplyStrokeMode = Enum.ApplyStrokeMode.Contextual,
+		}, label)
 	end
 	label.Parent = parent
 	return label
+end
+
+-- Faz o texto caber: encolhe (TextScaled) entre min e max e quebra em 2 linhas se precisar.
+-- O piso é absoluto (px na tela) e a UI compacta roda com UIScale ~0.6: um piso alto (12-14) é maior que a
+-- própria caixa e corta o texto, então o piso real é no máximo FIT_TEXT_FLOOR.
+local FIT_TEXT_FLOOR = 8
+
+function PixelComponents.FitText(label: TextLabel, maxSize: number, minSize: number)
+	minSize = math.min(minSize, FIT_TEXT_FLOOR)
+	label.TextScaled = true
+	label.TextWrapped = true
+	label.TextTruncate = Enum.TextTruncate.None
+	local existing = label:FindFirstChildOfClass("UITextSizeConstraint")
+	if existing ~= nil then
+		existing.MaxTextSize = maxSize
+		existing.MinTextSize = minSize
+	else
+		New("UITextSizeConstraint", { MaxTextSize = maxSize, MinTextSize = minSize }, label)
+	end
 end
 
 -- =====================================================================
@@ -222,7 +247,7 @@ function PixelComponents.PixelFrame(parent: Instance?, options: FrameOptions?): 
 		accentFrames = addLayer(root, 2, 6, opts.Accent or Color.Brass, "Brass")
 		addLayer(root, 6, 6, Color.Ink, "InnerOutline")
 		fillFrames = addLayer(root, 8, 6, opts.Fill or Color.Night, "Fill")
-		-- Luz no topo-esquerdo, sombra embaixo-direita (sobre o latão).
+		-- Luz no topo-esquerdo, sombra embaixo-direita (sobre o dourado).
 		addStrip(root, UDim2.fromOffset(8, 2), UDim2.new(1, -16, 0, 2), Color.BrassHi)
 		addStrip(root, UDim2.fromOffset(2, 8), UDim2.new(0, 2, 1, -16), Color.BrassHi)
 		addStrip(root, UDim2.new(0, 8, 1, -4), UDim2.new(1, -16, 0, 2), Color.BrassDark)
@@ -306,7 +331,12 @@ type Palette = { Face: Color3, Hi: Color3, Shadow: Color3, Text: Color3 }
 local PALETTES: { [string]: Palette } = {
 	Primary = { Face = Color.Brass, Hi = Color.BrassHi, Shadow = Color.BrassDark, Text = Color.Ink },
 	Secondary = { Face = Color.Teal, Hi = Color.TealHi, Shadow = Color.TealDark, Text = Color.Ink },
-	Danger = { Face = Color.Ember, Hi = Color.EmberHi, Shadow = Color.EmberDark, Text = Color.Ink },
+	Danger = {
+		Face = Color3.fromHex("#C92A2A"),
+		Hi = Color3.fromHex("#F0645A"),
+		Shadow = Color3.fromHex("#7A1414"),
+		Text = Color.Ivory,
+	},
 	Ghost = {
 		Face = Color.SurfaceHi,
 		Hi = Color.Surface:Lerp(Color.Muted, 0.35),
@@ -368,7 +398,7 @@ function PixelComponents.PixelButton(parent: Instance?, options: ButtonOptions):
 	label.Position = UDim2.fromOffset(0, 0)
 	-- Texto longo encolhe (até o mínimo de leitura, 20) e quebra em 2 linhas em vez de virar "Texto…".
 	label.TextScaled = true
-	New("UITextSizeConstraint", { MaxTextSize = textSize, MinTextSize = Theme.TextSize.Small }, label)
+	New("UITextSizeConstraint", { MaxTextSize = textSize, MinTextSize = math.min(textSize, 16) }, label)
 
 	if options.IconKey ~= nil then
 		local iconHolder: Frame = New("Frame", {
@@ -701,6 +731,10 @@ function PixelComponents.ShowTooltip(text: string, anchor: GuiObject)
 	-- Toque/clique em qualquer lugar fecha (o primeiro evento depois de abrir é ignorado pelo defer).
 	task.defer(function()
 		if frame.Visible then
+			local previous = tooltipOutside
+			if previous ~= nil then
+				previous:Disconnect()
+			end
 			tooltipOutside = UserInputService.InputBegan:Connect(function(input: InputObject)
 				if
 					input.UserInputType == Enum.UserInputType.MouseButton1

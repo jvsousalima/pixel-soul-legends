@@ -50,6 +50,10 @@ local LOCK_RETRY_SECONDS = 0.25
 local contexts: { [Player]: Context } = {}
 -- Geração do Auto-Continue por jogador: invalida continuações agendadas quando algo muda.
 local continueGeneration: { [Player]: number } = {}
+-- Último BattleId encerrado por jogador: um Retreat atrasado (tela de resultado/Auto-Continue) com esse id
+-- responde Ok sem sinal de risco. Vale só por RECENT_BATTLE_SECONDS.
+local lastEndedBattle: { [Player]: { BattleId: string, At: number } } = {}
+local RECENT_BATTLE_SECONDS = 10
 
 local ModeManagerService = {}
 
@@ -354,6 +358,9 @@ local function onBattleFinished(summary: CombatEngine.BattleSummary)
 		return
 	end
 
+	-- Geração no instante do fim da batalha: um Retreat (ou nova batalha) durante a espera pelo lock a incrementa, e
+	-- então o Auto-Continue desta vitória não pode ser ressuscitado depois.
+	local generationAtFinish = continueGeneration[player] or 0
 	local reward: RewardBundle = {}
 	if not context.IsTraining then
 		local response = runLockedWithRetry(player, function()
@@ -373,12 +380,20 @@ local function onBattleFinished(summary: CombatEngine.BattleSummary)
 	end
 
 	CombatEngine.FinalizeBattle(summary.BattleId, reward, summary.Stars)
+	if player.Parent ~= nil then
+		lastEndedBattle[player] = { BattleId = summary.BattleId, At = os.clock() }
+	end
 	if contexts[player] == context then
 		contexts[player] = nil
 	end
 
-	if summary.Victory and not context.IsTraining and player.Parent ~= nil then
-		local generation = (continueGeneration[player] or 0) + 1
+	if
+		summary.Victory
+		and not context.IsTraining
+		and player.Parent ~= nil
+		and (continueGeneration[player] or 0) == generationAtFinish
+	then
+		local generation = generationAtFinish + 1
 		continueGeneration[player] = generation
 		task.spawn(startAutoContinue, player, context.Stage.Id, generation)
 	end
@@ -409,6 +424,21 @@ local function handleRetreat(
 		-- Cancela qualquer Auto-Continue pendente (inclusive durante a tela de resultado).
 		continueGeneration[player] = (continueGeneration[player] or 0) + 1
 	end
+	local recent = lastEndedBattle[player]
+	if
+		recent ~= nil
+		and recent.BattleId == request.BattleId
+		and os.clock() - recent.At <= RECENT_BATTLE_SECONDS
+		and (context == nil or context.BattleId ~= request.BattleId)
+	then
+		-- Retreat atrasado da batalha que acabou de terminar: não é sinal de risco. A intenção é parar de jogar,
+		-- então a batalha que o Auto-Continue já tenha iniciado também é encerrada.
+		if context ~= nil and CombatEngine.Stop(context.BattleId, "Retreat") then
+			lastEndedBattle[player] = { BattleId = context.BattleId, At = os.clock() }
+			contexts[player] = nil
+		end
+		return NetworkSchema.Ok({})
+	end
 	if context == nil then
 		return NetworkSchema.Ok({})
 	end
@@ -418,6 +448,7 @@ local function handleRetreat(
 	end
 	if CombatEngine.Stop(request.BattleId, "Retreat") then
 		contexts[player] = nil
+		lastEndedBattle[player] = { BattleId = request.BattleId, At = os.clock() }
 	end
 	return NetworkSchema.Ok({})
 end
@@ -458,6 +489,7 @@ function ModeManagerService.Start()
 
 	Players.PlayerRemoving:Connect(function(player: Player)
 		continueGeneration[player] = nil
+		lastEndedBattle[player] = nil
 		contexts[player] = nil
 	end)
 end

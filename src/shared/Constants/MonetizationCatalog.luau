@@ -140,7 +140,7 @@ end
 local shopItemList: { ShopItemDef } = {
 	{
 		Id = "title_brass_baron",
-		Name = "Título: Barão de Latão",
+		Name = "Título: Lorde da Brasa",
 		Description = "Título cosmético de prestígio.",
 		Cost = { Currency = "PremiumGems", Amount = 600 },
 		Reward = { TitleId = "title_brass_baron" },
@@ -148,7 +148,7 @@ local shopItemList: { ShopItemDef } = {
 	},
 	{
 		Id = "title_star_cartographer",
-		Name = "Título: Cartógrafo Estelar",
+		Name = "Título: Caçador de Cometas",
 		Description = "Título cosmético de prestígio.",
 		Cost = { Currency = "PremiumGems", Amount = 1200 },
 		Reward = { TitleId = "title_star_cartographer" },

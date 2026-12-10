@@ -1,6 +1,6 @@
 --!strict
 --[[
-	HeroCatalog.luau — 20 heróis 100% originais (tema Arcanepunk Celestial) — Agente 3A.
+	HeroCatalog.luau — 20 heróis 100% originais (tema Anime Shonen: clãs, dojos, espíritos e técnicas) — Agente 3A.
 
 	Distribuição: 7 raridades, 5 elementos (4 por elemento, uma facção cada) e 3 papéis.
 	Atributos base/crescimento vêm de CombatMath.BuildRoleStats (papel x raridade).
@@ -60,22 +60,22 @@ local U = CombatMath.UltimateSkill
 local P = CombatMath.PassiveSkill
 
 local heroes: { HeroDef } = {
-	-- ===== Forja Solar (Fogo) =====
+	-- ===== Clã da Brasa (Fogo) =====
 	hero(
 		"cinder_apprentice",
-		"Cinder Apprentice",
-		"Aprendiz da Forja",
-		"Jovem aprendiz que sopra brasas em engrenagens para fazer fagulhas dançarem.",
+		"Blaze Snap",
+		"Estalo Flamejante",
+		"Jovem discípulo do Clã da Brasa que estala os dedos para acender faíscas e jura superar o mestre.",
 		"Fire",
 		"Common",
 		"DPS",
 		nil,
-		B("cinder_apprentice_basic", "Spark Jab", "Golpe rápido que pode incendiar o alvo.", "FrontEnemy", 1.0, {
+		B("cinder_apprentice_basic", "Ember Jab", "Golpe rápido que pode incendiar o alvo.", "FrontEnemy", 1.0, {
 			E("Burn", 0.25, 15, 0.15),
 		}),
 		U(
 			"cinder_apprentice_ult",
-			"Cinder Burst",
+			"Flare Burst",
 			"Explosão de brasas que queima todos os inimigos.",
 			"AllEnemies",
 			1.1,
@@ -87,20 +87,20 @@ local heroes: { HeroDef } = {
 	),
 	hero(
 		"forge_warden",
-		"Forge Warden",
-		"Guardião da Bigorna",
-		"Sentinela de armadura aquecida que protege a Forja Solar com martelos de vapor.",
+		"Magma Bulwark",
+		"Muralha de Magma",
+		"Guerreiro de armadura em brasa que protege o Clã da Brasa com punhos de magma.",
 		"Fire",
 		"Rare",
 		"Tank",
 		nil,
-		B("forge_warden_basic", "Anvil Swing", "Marteladas que podem queimar o alvo.", "FrontEnemy", 1.0, {
+		B("forge_warden_basic", "Lava Slam", "Socos de lava que podem queimar o alvo.", "FrontEnemy", 1.0, {
 			E("Burn", 0.2, 15, 0.12),
 		}),
 		U(
 			"forge_warden_ult",
-			"Molten Aegis",
-			"Escudo de metal fundido para toda a equipe.",
+			"Magma Guard",
+			"Barreira de magma endurecido para toda a equipe.",
 			"AllAllies",
 			0,
 			0,
@@ -109,28 +109,28 @@ local heroes: { HeroDef } = {
 		),
 		P(
 			"forge_warden_passive",
-			"Heat Plating",
-			"Placas aquecidas: +15% de defesa.",
+			"Scorched Hide",
+			"Pele calcinada pelo treino: +15% de defesa.",
 			"Self",
 			{ E("DefenseUp", 1, PERMANENT, 0.15) }
 		)
 	),
 	hero(
 		"solar_smith",
-		"Solar Smith",
-		"Ferreiro do Sol Cativo",
-		"Forja lâminas com luz estelar capturada e as arremessa como cometas.",
+		"Sunfire Striker",
+		"Golpe do Sol Nascente",
+		"Lutador que canaliza o sol nascente nos punhos e golpeia como um cometa em chamas.",
 		"Fire",
 		"Legendary",
 		"DPS",
 		"solar_smith_awakened",
-		B("solar_smith_basic", "Sunhammer", "Martelada solar que pode incendiar.", "FrontEnemy", 1.15, {
+		B("solar_smith_basic", "Sun Fang Slash", "Garra solar que pode incendiar.", "FrontEnemy", 1.15, {
 			E("Burn", 0.3, 15, 0.18),
 		}),
 		U(
 			"solar_smith_ult",
-			"Supernova Forge",
-			"Detona uma supernova na Forja, ferindo e queimando todos.",
+			"Supernova Fist",
+			"Soco que detona uma supernova, ferindo e queimando todos.",
 			"AllEnemies",
 			1.8,
 			0,
@@ -139,28 +139,28 @@ local heroes: { HeroDef } = {
 		),
 		P(
 			"solar_smith_passive",
-			"Stellar Temper",
-			"Aço temperado em estrelas: +10% de ataque.",
+			"Burning Resolve",
+			"Determinação em chamas: +10% de ataque.",
 			"Self",
 			{ E("AttackUp", 1, PERMANENT, 0.1) }
 		)
 	),
 	hero(
 		"phoenix_horologist",
-		"Phoenix Horologist",
-		"Relojoeiro da Fênix",
-		"Cada badalada de seu relógio incendeia o ar e devolve vida a quem o serve.",
+		"Ashen Phoenix",
+		"Fênix das Cinzas",
+		"Mestre marcial que renasce das cinzas: cada golpe incendeia o ar e devolve vigor a quem o serve.",
 		"Fire",
 		"Mythic",
 		"DPS",
 		"phoenix_horologist_awakened",
-		B("phoenix_horologist_basic", "Ember Tick", "Pulso de brasa que pode incendiar.", "FrontEnemy", 1.2, {
+		B("phoenix_horologist_basic", "Cinder Claw", "Garra de brasa que pode incendiar.", "FrontEnemy", 1.2, {
 			E("Burn", 0.35, 15, 0.2),
 		}),
 		U(
 			"phoenix_horologist_ult",
-			"Rebirth Chime",
-			"Badalada flamejante que fere todos os inimigos e cura o relojoeiro.",
+			"Rebirth Flame",
+			"Chama da fênix que fere todos os inimigos e cura o próprio lutador.",
 			"AllEnemies",
 			2.2,
 			0.6,
@@ -169,27 +169,27 @@ local heroes: { HeroDef } = {
 		),
 		P(
 			"phoenix_horologist_passive",
-			"Cinder Mainspring",
-			"Mola de cinzas: +15% de ataque.",
+			"Phoenix Heart",
+			"Coração de fênix: +15% de ataque.",
 			"Self",
 			{ E("AttackUp", 1, PERMANENT, 0.15) }
 		)
 	),
 
-	-- ===== Maré Alquímica (Água) =====
+	-- ===== Dojo da Maré Azul (Água) =====
 	hero(
 		"brine_guardian",
-		"Brine Guardian",
-		"Escudeiro da Salmoura",
-		"Guarda dos canais que usa um escudo de coral e cobre de cobre para segurar a maré.",
+		"Torrent Guard",
+		"Escudo da Torrente",
+		"Guardião do Dojo da Maré Azul que segura a torrente com um escudo de coral.",
 		"Water",
 		"Common",
 		"Tank",
 		nil,
-		B("brine_guardian_basic", "Tidal Bash", "Pancada de escudo encharcado.", "FrontEnemy", 1.0, nil),
+		B("brine_guardian_basic", "Wave Bash", "Pancada de escudo encharcado.", "FrontEnemy", 1.0, nil),
 		U(
 			"brine_guardian_ult",
-			"Brine Bulwark",
+			"Tidal Wall",
 			"Muralha de água salgada protege toda a equipe.",
 			"AllAllies",
 			0,
@@ -199,28 +199,28 @@ local heroes: { HeroDef } = {
 		),
 		P(
 			"brine_guardian_passive",
-			"Salt Skin",
-			"Pele curtida pelo sal: +10% de defesa.",
+			"Tide Skin",
+			"Pele curtida pelas marés: +10% de defesa.",
 			"Self",
 			{ E("DefenseUp", 1, PERMANENT, 0.1) }
 		)
 	),
 	hero(
 		"chrono_weaver",
-		"Chrono Weaver",
-		"Tecelão do Tempo",
-		"Duelista encapuzado de manto azul-marinho e dourado que costura segundos com um florete de prata.",
+		"Mist Sage",
+		"Sábio da Névoa",
+		"Sábio encapuzado de manto azul-marinho e dourado que tece a névoa com uma lâmina de prata.",
 		"Water",
 		"Rare",
 		"Support",
 		"chrono_weaver_awakened",
-		B("chrono_weaver_basic", "Temporal Thrust", "Estocada que enfraquece o ataque do alvo.", "FrontEnemy", 0.9, {
+		B("chrono_weaver_basic", "Mist Thrust", "Estocada que enfraquece o ataque do alvo.", "FrontEnemy", 0.9, {
 			E("AttackDown", 0.3, 20, 0.15),
 		}),
 		U(
 			"chrono_weaver_ult",
-			"Hourglass Rune",
-			"Runa hexagonal que atordoa e enfraquece todos os inimigos.",
+			"Moonlit Seal",
+			"Selo lunar que atordoa e enfraquece todos os inimigos.",
 			"AllEnemies",
 			0.8,
 			0,
@@ -229,26 +229,26 @@ local heroes: { HeroDef } = {
 		),
 		P(
 			"chrono_weaver_passive",
-			"Clockwork Insight",
-			"Compasso afinado: +5% de velocidade para a equipe.",
+			"Calm Insight",
+			"Mente serena: +5% de velocidade para a equipe.",
 			"AllAllies",
 			{ E("SpeedUp", 1, PERMANENT, 0.05) }
 		)
 	),
 	hero(
 		"tide_alchemist",
-		"Tide Alchemist",
-		"Alquimista das Marés",
-		"Destila ondas em frascos curativos e os distribui entre os companheiros.",
+		"Dew Priestess",
+		"Sacerdotisa do Orvalho",
+		"Sacerdotisa que reúne o orvalho das ondas em preces curativas para os companheiros.",
 		"Water",
 		"Epic",
 		"Support",
 		nil,
-		B("tide_alchemist_basic", "Tonic Splash", "Respingo de tônico corrosivo.", "FrontEnemy", 0.9, nil),
+		B("tide_alchemist_basic", "Dewdrop Splash", "Respingo de orvalho cortante.", "FrontEnemy", 0.9, nil),
 		U(
 			"tide_alchemist_ult",
-			"Elixir Tide",
-			"Onda de elixir cura e regenera toda a equipe.",
+			"Healing Tide",
+			"Onda sagrada que cura e regenera toda a equipe.",
 			"AllAllies",
 			0,
 			1.2,
@@ -257,25 +257,25 @@ local heroes: { HeroDef } = {
 		),
 		P(
 			"tide_alchemist_passive",
-			"Purifying Mist",
-			"Névoa purificadora: regenera o alquimista.",
+			"Clear Spring",
+			"Nascente pura: regenera a sacerdotisa.",
 			"Self",
 			{ E("Regen", 1, PERMANENT, 0.1) }
 		)
 	),
 	hero(
 		"abyssal_distiller",
-		"Abyssal Distiller",
-		"Destilador do Abismo",
-		"Engarrafa redemoinhos do fundo do mar e os arremessa contra o inimigo.",
+		"Maelstrom Monk",
+		"Monge do Redemoinho",
+		"Monge que domina redemoinhos do fundo do mar e os arremessa contra o inimigo.",
 		"Water",
 		"Legendary",
 		"DPS",
 		nil,
-		B("abyssal_distiller_basic", "Deep Draught", "Frasco pesado de água abissal.", "FrontEnemy", 1.15, nil),
+		B("abyssal_distiller_basic", "Whirl Palm", "Palmada pesada de água abissal.", "FrontEnemy", 1.15, nil),
 		U(
 			"abyssal_distiller_ult",
-			"Maelstrom Vial",
+			"Maelstrom Fist",
 			"Redemoinho que fere e pode congelar todos os inimigos.",
 			"AllEnemies",
 			1.6,
@@ -286,20 +286,20 @@ local heroes: { HeroDef } = {
 		nil
 	),
 
-	-- ===== Jardim de Engrenagens (Natureza) =====
+	-- ===== Irmandade da Floresta (Natureza) =====
 	hero(
 		"gear_sprout",
-		"Gear Sprout",
-		"Broto de Engrenagem",
-		"Muda curiosa que cresceu em torno de uma engrenagem esquecida.",
+		"Sprout Scout",
+		"Broto Explorador",
+		"Jovem batedor da Irmandade da Floresta, curioso e cheio de energia.",
 		"Nature",
 		"Common",
 		"Support",
 		nil,
-		B("gear_sprout_basic", "Sprocket Pat", "Tapinha de engrenagem.", "FrontEnemy", 0.8, nil),
+		B("gear_sprout_basic", "Sprout Pat", "Tapinha de folhas.", "FrontEnemy", 0.8, nil),
 		U(
 			"gear_sprout_ult",
-			"Sprout Mend",
+			"Bloom Mend",
 			"Cura o aliado mais ferido e o regenera.",
 			"LowestHpAlly",
 			0,
@@ -311,18 +311,18 @@ local heroes: { HeroDef } = {
 	),
 	hero(
 		"rune_tinkerer",
-		"Rune Tinkerer",
-		"Engenheiro de Runas",
-		"Inventor alquimista de óculos de latão e cabelo cobre, sempre com um frasco de runas na mão.",
+		"Rune Shaman",
+		"Xamã das Runas",
+		"Jovem xamã de cabelo cobre e colar de runas, sempre com um amuleto esmeralda na mão.",
 		"Nature",
 		"Epic",
 		"Support",
 		"rune_tinkerer_awakened",
-		B("rune_tinkerer_basic", "Wrench Tap", "Chave inglesa de latão.", "FrontEnemy", 0.9, nil),
+		B("rune_tinkerer_basic", "Rune Tap", "Cajado de runas.", "FrontEnemy", 0.9, nil),
 		U(
 			"rune_tinkerer_ult",
-			"Rune Flask Overdrive",
-			"Frasco esmeralda sobrecarrega a equipe: ataque maior e regeneração.",
+			"Rune Overdrive",
+			"Amuleto esmeralda desperta a equipe: ataque maior e regeneração.",
 			"AllAllies",
 			0,
 			0.8,
@@ -331,17 +331,17 @@ local heroes: { HeroDef } = {
 		),
 		P(
 			"rune_tinkerer_passive",
-			"Tinker's Tuning",
-			"Ajuste fino: +8% de velocidade e +5% de ataque para a equipe.",
+			"Shaman's Tuning",
+			"Canto ritual: +8% de velocidade e +5% de ataque para a equipe.",
 			"AllAllies",
 			{ E("SpeedUp", 1, PERMANENT, 0.08), E("AttackUp", 1, PERMANENT, 0.05) }
 		)
 	),
 	hero(
 		"thorn_automaton",
-		"Thorn Automaton",
-		"Autômato de Espinhos",
-		"Construto de casca e latão que floresce espinhos a cada golpe sofrido.",
+		"Bramble Guardian",
+		"Guardião dos Espinhos",
+		"Guardião de casca viva que faz brotar espinhos a cada golpe sofrido.",
 		"Nature",
 		"Epic",
 		"Tank",
@@ -351,7 +351,7 @@ local heroes: { HeroDef } = {
 		}),
 		U(
 			"thorn_automaton_ult",
-			"Bramble Gearstorm",
+			"Bramble Storm",
 			"Tempestade de espinhos que expõe a defesa de todos os inimigos.",
 			"AllEnemies",
 			0.9,
@@ -361,7 +361,7 @@ local heroes: { HeroDef } = {
 		),
 		P(
 			"thorn_automaton_passive",
-			"Bark Plating",
+			"Bark Skin",
 			"Casca reforçada: +20% de defesa.",
 			"Self",
 			{ E("DefenseUp", 1, PERMANENT, 0.2) }
@@ -369,20 +369,20 @@ local heroes: { HeroDef } = {
 	),
 	hero(
 		"verdant_clockmaker",
-		"Verdant Clockmaker",
-		"Relojoeiro Verdejante",
-		"Mestre cujos relógios florescem e fazem o jardim inteiro pulsar de vida.",
+		"World Tree Oracle",
+		"Oráculo da Árvore-Mundo",
+		"Oráculo que ouve a Árvore-Mundo e faz a floresta inteira pulsar de vida.",
 		"Nature",
 		"Mythic",
 		"Support",
 		nil,
-		B("verdant_clockmaker_basic", "Vine Gear Tap", "Videira dentada que pode envenenar.", "FrontEnemy", 1.0, {
+		B("verdant_clockmaker_basic", "Vine Lash", "Videira chicoteante que pode envenenar.", "FrontEnemy", 1.0, {
 			E("Poison", 0.3, 20, 0.04),
 		}),
 		U(
 			"verdant_clockmaker_ult",
-			"Everbloom Mechanism",
-			"Mecanismo de flores: cura, escudo, regeneração e ataque para toda a equipe.",
+			"Everbloom Rite",
+			"Rito de flores: cura, escudo, regeneração e ataque para toda a equipe.",
 			"AllAllies",
 			0,
 			2.0,
@@ -391,40 +391,40 @@ local heroes: { HeroDef } = {
 		),
 		P(
 			"verdant_clockmaker_passive",
-			"Evergreen Cadence",
-			"Cadência perene: regenera toda a equipe.",
+			"Evergreen Chant",
+			"Canto perene: regenera toda a equipe.",
 			"AllAllies",
 			{ E("Regen", 1, PERMANENT, 0.1) }
 		)
 	),
 
-	-- ===== Observatório Áureo (Luz) =====
+	-- ===== Ordem do Alvorecer (Luz) =====
 	hero(
 		"lumen_cadet",
-		"Lumen Cadet",
-		"Cadete da Lanterna",
-		"Cadete do observatório que corta a escuridão com uma lanterna-espada.",
+		"Volt Ronin",
+		"Andarilho do Relâmpago",
+		"Ronin errante que corta a escuridão com uma lâmina carregada de relâmpago.",
 		"Light",
 		"Rare",
 		"DPS",
 		nil,
-		B("lumen_cadet_basic", "Lantern Slash", "Corte luminoso.", "FrontEnemy", 1.0, nil),
-		U("lumen_cadet_ult", "Dawn Volley", "Salva de luz sobre todos os inimigos.", "AllEnemies", 1.2, 0, nil, true),
+		B("lumen_cadet_basic", "Thunder Slash", "Corte relampejante.", "FrontEnemy", 1.0, nil),
+		U("lumen_cadet_ult", "Storm Volley", "Salva de raios sobre todos os inimigos.", "AllEnemies", 1.2, 0, nil, true),
 		nil
 	),
 	hero(
 		"aurum_sentinel",
-		"Aurum Sentinel",
-		"Sentinela Áurea",
-		"Armadura dourada vazia, animada pela luz das constelações.",
+		"Aura Paladin",
+		"Paladino da Aura",
+		"Paladino da Ordem do Alvorecer, envolto numa aura dourada que nunca se apaga.",
 		"Light",
 		"Epic",
 		"Tank",
 		nil,
-		B("aurum_sentinel_basic", "Gilded Strike", "Golpe de lança dourada.", "FrontEnemy", 1.0, nil),
+		B("aurum_sentinel_basic", "Radiant Strike", "Golpe de lança dourada.", "FrontEnemy", 1.0, nil),
 		U(
 			"aurum_sentinel_ult",
-			"Sunlit Bastion",
+			"Aura Bastion",
 			"Bastião de luz: escudo e cura para toda a equipe.",
 			"AllAllies",
 			0,
@@ -434,28 +434,28 @@ local heroes: { HeroDef } = {
 		),
 		P(
 			"aurum_sentinel_passive",
-			"Halo Ward",
-			"Auréola protetora: +8% de defesa para a equipe.",
+			"Guardian Aura",
+			"Aura protetora: +8% de defesa para a equipe.",
 			"AllAllies",
 			{ E("DefenseUp", 1, PERMANENT, 0.08) }
 		)
 	),
 	hero(
 		"star_cartographer",
-		"Star Cartographer",
-		"Cartógrafa Estelar",
-		"Mapeia o céu em pergaminhos vivos e guia aliados pelas rotas das estrelas.",
+		"Comet Mystic",
+		"Mística do Cometa",
+		"Mística que lê o rastro dos cometas e guia os aliados pelo caminho das estrelas.",
 		"Light",
 		"Legendary",
 		"Support",
 		"star_cartographer_awakened",
-		B("star_cartographer_basic", "Starchart Ping", "Marca o alvo e reduz sua defesa.", "FrontEnemy", 0.9, {
+		B("star_cartographer_basic", "Star Mark", "Marca o alvo e reduz sua defesa.", "FrontEnemy", 0.9, {
 			E("DefenseDown", 0.3, 20, 0.15),
 		}),
 		U(
 			"star_cartographer_ult",
-			"Constellation Map",
-			"Constelação guia: cura e fortalece o ataque de toda a equipe.",
+			"Comet Guide",
+			"Cometa guia: cura e fortalece o ataque de toda a equipe.",
 			"AllAllies",
 			0,
 			1.5,
@@ -472,17 +472,17 @@ local heroes: { HeroDef } = {
 	),
 	hero(
 		"astral_arbiter",
-		"Astral Arbiter",
-		"Árbitro Astral",
-		"Soberano celestial de armadura marfim e obsidiana, com uma auréola dourada estilhaçada.",
+		"Radiant Sovereign",
+		"Soberano Radiante",
+		"Soberano celestial de armadura marfim e obsidiana, coroado por um halo dourado estilhaçado.",
 		"Light",
 		"Divine",
 		"DPS",
 		"astral_arbiter_awakened",
-		B("astral_arbiter_basic", "Halberd Arc", "Arco de alabarda estelar.", "FrontEnemy", 1.3, nil),
+		B("astral_arbiter_basic", "Radiant Arc", "Arco de lança estelar.", "FrontEnemy", 1.3, nil),
 		U(
 			"astral_arbiter_ult",
-			"Judgement of Stars",
+			"Heaven's Verdict",
 			"Chuva de estrelas que fere e expõe todos os inimigos.",
 			"AllEnemies",
 			3.2,
@@ -492,43 +492,43 @@ local heroes: { HeroDef } = {
 		),
 		P(
 			"astral_arbiter_passive",
-			"Sovereign Radiance",
+			"Radiant Crown",
 			"Brilho soberano: +10% de ataque para a equipe.",
 			"AllAllies",
 			{ E("AttackUp", 1, PERMANENT, 0.1) }
 		)
 	),
 
-	-- ===== Relojoaria do Eclipse (Trevas) =====
+	-- ===== Seita do Eclipse (Trevas) =====
 	hero(
 		"dusk_pendulum",
-		"Dusk Pendulum",
-		"Pêndulo do Crepúsculo",
-		"Assassino que balança uma lâmina em arco como o pêndulo de um relógio quebrado.",
+		"Shadow Fang",
+		"Presa da Sombra",
+		"Assassino da Seita do Eclipse que ataca em arcos rápidos como uma presa na escuridão.",
 		"Dark",
 		"Rare",
 		"DPS",
 		nil,
-		B("dusk_pendulum_basic", "Pendulum Cut", "Corte pendular.", "FrontEnemy", 1.05, nil),
-		U("dusk_pendulum_ult", "Late Hour", "Golpe fatal no inimigo mais ferido.", "LowestHpEnemy", 3.0, 0, nil, true),
+		B("dusk_pendulum_basic", "Fang Cut", "Corte de presa.", "FrontEnemy", 1.05, nil),
+		U("dusk_pendulum_ult", "Fatal Fang", "Golpe fatal no inimigo mais ferido.", "LowestHpEnemy", 3.0, 0, nil, true),
 		nil
 	),
 	hero(
 		"eclipse_gearwright",
-		"Eclipse Gearwright",
-		"Artífice do Eclipse",
-		"Monta engrenagens de sombra que giram contra a luz.",
+		"Eclipse Duelist",
+		"Duelista do Eclipse",
+		"Duelista que manipula correntes de sombra que giram contra a luz.",
 		"Dark",
 		"Epic",
 		"DPS",
 		nil,
-		B("eclipse_gearwright_basic", "Cog Lash", "Chicote de engrenagens que reduz o ataque.", "FrontEnemy", 1.1, {
+		B("eclipse_gearwright_basic", "Shadow Lash", "Chicote de sombra que reduz o ataque.", "FrontEnemy", 1.1, {
 			E("AttackDown", 0.25, 20, 0.15),
 		}),
 		U(
 			"eclipse_gearwright_ult",
-			"Eclipse Gear Cascade",
-			"Cascata de engrenagens sombrias que expõe a defesa de todos.",
+			"Eclipse Barrage",
+			"Rajada de sombras que expõe a defesa de todos.",
 			"AllEnemies",
 			1.3,
 			0,
@@ -539,18 +539,18 @@ local heroes: { HeroDef } = {
 	),
 	hero(
 		"umbral_regulator",
-		"Umbral Regulator",
-		"Regulador Umbral",
-		"Guardião da hora exata, silencia quem ousa desafiar seu compasso.",
+		"Night Bastion",
+		"Bastião da Noite",
+		"Guardião da noite eterna, silencia quem ousa desafiar sua vontade.",
 		"Dark",
 		"Legendary",
 		"Tank",
 		"umbral_regulator_awakened",
-		B("umbral_regulator_basic", "Regulator Strike", "Golpe metronômico.", "FrontEnemy", 1.0, nil),
+		B("umbral_regulator_basic", "Dark Strike", "Golpe sombrio.", "FrontEnemy", 1.0, nil),
 		U(
 			"umbral_regulator_ult",
-			"Eclipse Edict",
-			"Édito do eclipse: silencia e enfraquece todos os inimigos.",
+			"Night Decree",
+			"Decreto da noite: silencia e enfraquece todos os inimigos.",
 			"AllEnemies",
 			1.0,
 			0,
@@ -559,26 +559,26 @@ local heroes: { HeroDef } = {
 		),
 		P(
 			"umbral_regulator_passive",
-			"Steady Beat",
-			"Compasso firme: +20% de defesa e regeneração.",
+			"Steady Guard",
+			"Guarda firme: +20% de defesa e regeneração.",
 			"Self",
 			{ E("DefenseUp", 1, PERMANENT, 0.2), E("Regen", 1, PERMANENT, 0.1) }
 		)
 	),
 	hero(
 		"void_chronarch",
-		"Void Chronarch",
-		"Cronarca do Vazio",
-		"Regente de um segundo que nunca existiu: tudo que toca fica imóvel.",
+		"Abyss Blade",
+		"Lâmina do Abismo",
+		"Espadachim do abismo cuja lâmina carmesim paralisa tudo que toca.",
 		"Dark",
 		"Secret",
 		"DPS",
 		nil,
-		B("void_chronarch_basic", "Null Second", "Corte entre dois instantes.", "FrontEnemy", 1.25, nil),
+		B("void_chronarch_basic", "Void Slash", "Corte vindo do vazio.", "FrontEnemy", 1.25, nil),
 		U(
 			"void_chronarch_ult",
-			"Stopped Time",
-			"Congela o tempo: dano massivo e chance alta de atordoar todos.",
+			"Crimson Eclipse",
+			"Eclipse carmesim: dano massivo e chance alta de atordoar todos.",
 			"AllEnemies",
 			2.6,
 			0,
@@ -587,8 +587,8 @@ local heroes: { HeroDef } = {
 		),
 		P(
 			"void_chronarch_passive",
-			"Borrowed Moment",
-			"Instante emprestado: +20% de ataque e +10% de velocidade.",
+			"Abyssal Thirst",
+			"Sede do abismo: +20% de ataque e +10% de velocidade.",
 			"Self",
 			{ E("AttackUp", 1, PERMANENT, 0.2), E("SpeedUp", 1, PERMANENT, 0.1) }
 		)

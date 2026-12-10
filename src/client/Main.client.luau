@@ -2,6 +2,8 @@
 --[[
 	Main.client.luau — Bootstrap do cliente (Orquestrador).
 
+	0. require() de cada módulo protegido: um erro no topo de um módulo (ex.: áudio) é reportado e o módulo é
+	   pulado, sem derrubar o resto do cliente. Só o núcleo (NetworkClient + StateController) é indispensável.
 	1. Init() de todos os módulos: sem yield e sem chamar outros módulos. O StateController já conecta
 	   nos Signals do NetworkClient aqui, antes de os RemoteEvents ligarem.
 	2. Start() do NetworkClient e do StateController, em ordem (o primeiro espera os Remotes).
@@ -16,23 +18,51 @@ type NamedController = {
 	Controller: ClientTypes.Controller,
 }
 
-local NetworkClient = require("./Controllers/NetworkClient")
-local StateController = require("./Controllers/StateController")
-local CameraController = require("./Controllers/CameraController")
-local AudioController = require("./Controllers/AudioController")
-local BattleStageController = require("./Controllers/BattleStageController")
-local UIRoot = require("./UI/UIRoot")
-
-local core: { NamedController } = {
-	{ Name = "NetworkClient", Controller = NetworkClient :: ClientTypes.Controller },
-	{ Name = "StateController", Controller = StateController :: ClientTypes.Controller },
+type ControllerEntry = {
+	Name: string,
+	Load: () -> ClientTypes.Controller,
 }
 
-local presentation: { NamedController } = {
-	{ Name = "CameraController", Controller = CameraController :: ClientTypes.Controller },
-	{ Name = "AudioController", Controller = AudioController :: ClientTypes.Controller },
-	{ Name = "BattleStageController", Controller = BattleStageController :: ClientTypes.Controller },
-	{ Name = "UIRoot", Controller = UIRoot },
+local coreEntries: { ControllerEntry } = {
+	{
+		Name = "NetworkClient",
+		Load = function(): ClientTypes.Controller
+			return require("./Controllers/NetworkClient") :: ClientTypes.Controller
+		end,
+	},
+	{
+		Name = "StateController",
+		Load = function(): ClientTypes.Controller
+			return require("./Controllers/StateController") :: ClientTypes.Controller
+		end,
+	},
+}
+
+local presentationEntries: { ControllerEntry } = {
+	{
+		Name = "CameraController",
+		Load = function(): ClientTypes.Controller
+			return require("./Controllers/CameraController") :: ClientTypes.Controller
+		end,
+	},
+	{
+		Name = "AudioController",
+		Load = function(): ClientTypes.Controller
+			return require("./Controllers/AudioController") :: ClientTypes.Controller
+		end,
+	},
+	{
+		Name = "BattleStageController",
+		Load = function(): ClientTypes.Controller
+			return require("./Controllers/BattleStageController") :: ClientTypes.Controller
+		end,
+	},
+	{
+		Name = "UIRoot",
+		Load = function(): ClientTypes.Controller
+			return require("./UI/UIRoot")
+		end,
+	},
 }
 
 local function run(stage: string, name: string, fn: () -> ())
@@ -41,6 +71,19 @@ local function run(stage: string, name: string, fn: () -> ())
 		return err
 	end)
 end
+
+local function loadAll(entries: { ControllerEntry }): { NamedController }
+	local loaded: { NamedController } = {}
+	for _, entry in entries do
+		run("Require", entry.Name, function()
+			table.insert(loaded, { Name = entry.Name, Controller = entry.Load() })
+		end)
+	end
+	return loaded
+end
+
+local core = loadAll(coreEntries)
+local presentation = loadAll(presentationEntries)
 
 for _, list in { core, presentation } do
 	for _, entry in list do

@@ -32,6 +32,22 @@ function LayoutMath.DesignSize(width: number, height: number, scale: number): (n
 	return width / safe, height / safe
 end
 
+-- Zonas do HUD em fração da altura/largura da tela (contrato do palco 2D).
+LayoutMath.TopZone = 0.15
+LayoutMath.BottomZone = 0.28
+LayoutMath.SideBarZone = 0.12
+
+-- Altura máxima do card de herói (rodapé) em unidades de design.
+function LayoutMath.HeroCardHeight(designHeight: number): number
+	return math.min(math.floor(designHeight * LayoutMath.BottomZone) - 10, 170)
+end
+
+-- Altura de cada botão da barra esquerda para caber `count` botões entre o topo e o rodapé.
+function LayoutMath.SideButtonSize(designHeight: number, count: number, gap: number, maxSize: number): number
+	local available = designHeight - (designHeight * LayoutMath.TopZone + 8) - 12
+	return math.min(maxSize, math.floor((available - gap * (count - 1)) / math.max(1, count)))
+end
+
 -- Menor altura/largura de um alvo de toque, em unidades de design.
 function LayoutMath.MinTouchDesign(scale: number): number
 	return math.ceil(LayoutMath.MinTouchPixels / math.max(scale, 0.01))
@@ -47,7 +63,8 @@ function LayoutMath.PanelSize(designWidth: number, designHeight: number, compact
 	if compact then
 		return math.max(320, designWidth - 24), math.max(240, designHeight - 16)
 	end
-	return math.min(designWidth * 0.88, 1120), math.min(designHeight * 0.9, 640)
+	-- Deixa uma faixa do palco visível ao redor no PC.
+	return math.min(designWidth * 0.8, 1040), math.min(designHeight * 0.82, 580)
 end
 
 -- Quantas colunas de células cabem numa largura (com espaçamento entre elas).

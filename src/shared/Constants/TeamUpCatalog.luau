@@ -1,6 +1,7 @@
 --!strict
 --[[
 	TeamUpCatalog.luau — Sinergias do time de 4 — Agente 3A.
+	Tema visual: Anime Shonen (clãs, dojos, espíritos e técnicas); ids e mecânica inalterados.
 
 	- Team-Up por elemento: RequiredElement + RequiredElementCount (heróis do elemento no time).
 	- Team-Up por herói: RequiredHeroIds (todos presentes), sem elemento.
@@ -53,64 +54,64 @@ end
 local teamUps: { TeamUpDef } = {
 	elementTeamUp(
 		"teamup_solar_forge",
-		"Fornalha Coletiva",
-		"3 heróis da Forja Solar: +12% de ataque.",
+		"Clã da Brasa Unido",
+		"3 heróis do Clã da Brasa: +12% de ataque.",
 		"Fire",
 		{ { Stat = "Attack", Percent = 0.12 } }
 	),
 	elementTeamUp(
 		"teamup_alchemic_tide",
-		"Maré Cheia",
-		"3 heróis da Maré Alquímica: +15% de vida.",
+		"Maré do Dojo Azul",
+		"3 heróis do Dojo da Maré Azul: +15% de vida.",
 		"Water",
 		{ { Stat = "MaxHp", Percent = 0.15 } }
 	),
 	elementTeamUp(
 		"teamup_gear_garden",
-		"Jardim Blindado",
-		"3 heróis do Jardim de Engrenagens: +15% de defesa.",
+		"Floresta Viva",
+		"3 heróis da Irmandade da Floresta: +15% de defesa.",
 		"Nature",
 		{ { Stat = "Defense", Percent = 0.15 } }
 	),
 	elementTeamUp(
 		"teamup_golden_observatory",
-		"Alinhamento Áureo",
-		"3 heróis do Observatório Áureo: +8% de chance crítica.",
+		"Alvorecer Unido",
+		"3 heróis da Ordem do Alvorecer: +8% de chance crítica.",
 		"Light",
 		{ { Stat = "CritChance", Percent = 0.08 } }
 	),
 	elementTeamUp(
 		"teamup_eclipse_clockwork",
-		"Hora do Eclipse",
-		"3 heróis da Relojoaria do Eclipse: +20% de dano crítico.",
+		"Eclipse Total",
+		"3 heróis da Seita do Eclipse: +20% de dano crítico.",
 		"Dark",
 		{ { Stat = "CritDamage", Percent = 0.2 } }
 	),
 	heroTeamUp(
 		"teamup_clockwork_duet",
-		"Dueto de Engrenagens",
-		"Rune Tinkerer + Chrono Weaver: +10% de velocidade e +8% de ataque.",
+		"Dueto de Mestres",
+		"Rune Shaman + Mist Sage: +10% de velocidade e +8% de ataque.",
 		{ "rune_tinkerer", "chrono_weaver" },
 		{ { Stat = "Speed", Percent = 0.1 }, { Stat = "Attack", Percent = 0.08 } }
 	),
 	heroTeamUp(
 		"teamup_dawn_and_dusk",
 		"Aurora e Crepúsculo",
-		"Astral Arbiter + Void Chronarch: +20% de ataque.",
+		"Radiant Sovereign + Abyss Blade: +20% de ataque.",
 		{ "astral_arbiter", "void_chronarch" },
 		{ { Stat = "Attack", Percent = 0.2 } }
 	),
 	heroTeamUp(
 		"teamup_unbreakable_hearth",
-		"Lareira Inquebrável",
-		"Forge Warden + Aurum Sentinel: +20% de defesa e +10% de vida.",
+		"Fortaleza Inquebrável",
+		"Magma Bulwark + Aura Paladin: +20% de defesa e +10% de vida.",
 		{ "forge_warden", "aurum_sentinel" },
 		{ { Stat = "Defense", Percent = 0.2 }, { Stat = "MaxHp", Percent = 0.1 } }
 	),
 	heroTeamUp(
 		"teamup_alchemists_circle",
-		"Círculo dos Alquimistas",
-		"Tide Alchemist + Rune Tinkerer + Gear Sprout: +12% de vida e +6% de velocidade.",
+		"Círculo dos Curandeiros",
+		"Dew Priestess + Rune Shaman + Sprout Scout: +12% de vida e +6% de velocidade.",
 		{ "tide_alchemist", "rune_tinkerer", "gear_sprout" },
 		{ { Stat = "MaxHp", Percent = 0.12 }, { Stat = "Speed", Percent = 0.06 } }
 	),

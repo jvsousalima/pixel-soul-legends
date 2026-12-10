@@ -800,6 +800,10 @@ local function runStepPhases(battle: Battle)
 
 	-- Cooldowns, cargas de Telegraph e habilidade do pet.
 	for _, enemy in battle.Enemies do
+		-- Derrota já decidida neste passo (último herói caiu): nenhum evento pode sair depois dela.
+		if not anyAlive(battle.Heroes) then
+			break
+		end
 		if enemy.Alive then
 			if enemy.Cooldown > 0 then
 				enemy.Cooldown -= 1

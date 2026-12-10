@@ -3,7 +3,7 @@
 	PrivateServerPanel.luau — Servidor privado (VIP Server) (Agente 5).
 
 	Só é aberto em servidor privado. O dono vê amigos presentes e bônus, liga/desliga o Boneco de Treino,
-	inicia o treino e convida amigos. Todos veem que cooldowns e recompensas seguem o relógio global:
+	inicia o treino e convida amigos. Todos veem que cooldowns e recompensas seguem o horário global:
 	fechar e reabrir o servidor não reinicia nada.
 ]]
 
@@ -61,7 +61,7 @@ local function mount(content: GuiObject, trove: Trove.Trove)
 		end
 		label("Servidor privado protegido", "Title", Color.BrassHi)
 		label(
-			"Cooldowns, entradas e recompensas seguem o relógio global e a sua conta: fechar e reabrir o servidor não reinicia nada. Leilão, troca e Trust seguem as mesmas regras dos servidores públicos.",
+			"Cooldowns, entradas e recompensas seguem o horário global e a sua conta: fechar e reabrir o servidor não reinicia nada. Progresso, timers e recompensas são os mesmos dos servidores públicos.",
 			"Body",
 			nil
 		)
@@ -128,11 +128,12 @@ local function mount(content: GuiObject, trove: Trove.Trove)
 			LayoutOrder = 1,
 			OnClick = function()
 				Requests.Run(train, function()
-					return StateController.StartBattle("training_dummy")
+					return Requests.StartStage("training_dummy")
 				end, nil, nil)
 			end,
 		})
 		train:SetEnabled(server.TrainingDummyEnabled)
+		local inviteBusy = false
 		local invite: PixelComponents.ButtonHandle
 		invite = PixelComponents.PixelButton(row, {
 			Text = "Convidar amigos",
@@ -140,10 +141,15 @@ local function mount(content: GuiObject, trove: Trove.Trove)
 			Size = UDim2.fromOffset(260, 56),
 			LayoutOrder = 2,
 			OnClick = function()
+				if inviteBusy then
+					return
+				end
+				inviteBusy = true
 				task.spawn(function()
 					local player = Players.LocalPlayer
 					if not canInvite(player) then
 						Toasts.Show("Warning", "Não é possível enviar convites agora.")
+						inviteBusy = false
 						return
 					end
 					local ok = pcall(function(): boolean
@@ -153,6 +159,7 @@ local function mount(content: GuiObject, trove: Trove.Trove)
 					if not ok then
 						Toasts.Show("Error", "Não foi possível abrir os convites.")
 					end
+					inviteBusy = false
 				end)
 			end,
 		})

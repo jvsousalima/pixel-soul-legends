@@ -24,7 +24,10 @@ local remoteFolder: Instance? = nil
 local function findRemote(name: string): Instance?
 	local folder = remoteFolder
 	if folder == nil then
-		folder = ReplicatedStorage:WaitForChild(NetworkSchema.RemoteFolderName)
+		folder = ReplicatedStorage:WaitForChild(NetworkSchema.RemoteFolderName, 30)
+		if folder == nil then
+			return nil
+		end
 		remoteFolder = folder
 	end
 	return (folder :: Instance):WaitForChild(name, 10)

@@ -22,7 +22,7 @@ local GameConstants = {}
 
 GameConstants.Game = {
 	Name = "Pixel Soul Legends",
-	Theme = "Arcanepunk Celestial",
+	Theme = "Anime Shonen",
 	Version = "0.1.0",
 	SchemaVersion = 1,
 	MaxPlayers = 24,
@@ -81,7 +81,7 @@ GameConstants.Rarity = {
 		Secret = "Secreto",
 		Divine = "Divino",
 	} :: { [Rarity]: string },
-	-- Cor principal (bordas, textos, partículas). Paleta Arcanepunk Celestial, sem roxo neon.
+	-- Cor principal (bordas, textos, partículas). Paleta Anime Shonen (dourado e índigo), sem roxo neon.
 	ColorHex = {
 		Common = "#A8B0BC",
 		Rare = "#3D8BE0",
@@ -145,13 +145,13 @@ GameConstants.Element = {
 		Light = "#F5D45B",
 		Dark = "#3E3A6B",
 	} :: { [Element]: string },
-	-- Facção temática de cada elemento (Arcanepunk Celestial).
+	-- Clã temático de cada elemento (Anime Shonen).
 	Faction = {
-		Fire = "Forja Solar",
-		Water = "Maré Alquímica",
-		Nature = "Jardim de Engrenagens",
-		Light = "Observatório Áureo",
-		Dark = "Relojoaria do Eclipse",
+		Fire = "Clã da Brasa",
+		Water = "Dojo da Maré Azul",
+		Nature = "Irmandade da Floresta",
+		Light = "Ordem do Alvorecer",
+		Dark = "Seita do Eclipse",
 	} :: { [Element]: string },
 	-- Atacante -> lista de elementos sobre os quais tem vantagem.
 	StrongAgainst = {

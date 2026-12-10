@@ -15,6 +15,7 @@ local Trove = require("@game/ReplicatedStorage/Shared/Modules/Trove")
 local StateController = require("../Controllers/StateController")
 local PixelComponents = require("./PixelComponents")
 local Lookup = require("./Lookup")
+local Viewport = require("./Viewport")
 
 export type Kind = "Hero" | "Pet"
 
@@ -244,13 +245,31 @@ function UnitBrowser.new(parent: Instance, trove: Trove.Trove, options: Options)
 	local sortButton: PixelComponents.ButtonHandle
 
 	local function updateLabels()
+		-- Compacto: chips curtos numa fila só, para a grade de unidades ficar com a maior parte da altura.
+		local compact = Viewport.IsCompact()
 		elementButton:SetText(
-			if elementFilter == 0 then "Elemento: todos" else Lookup.ElementName(elements[elementFilter])
+			if elementFilter ~= 0
+				then Lookup.ElementName(elements[elementFilter])
+				elseif compact then "Elemento"
+				else "Elemento: todos"
 		)
-		roleButton:SetText(if roleFilter == 0 then "Papel: todos" else Lookup.RoleName(roles[roleFilter]))
-		rarityButton:SetText(if rarityFilter == 0 then "Raridade: todas" else Lookup.RarityName(rarities[rarityFilter]))
-		sortButton:SetText("Ordem: " .. SORTS[sortIndex].Text)
+		roleButton:SetText(
+			if roleFilter ~= 0 then Lookup.RoleName(roles[roleFilter]) elseif compact then "Papel" else "Papel: todos"
+		)
+		rarityButton:SetText(
+			if rarityFilter ~= 0
+				then Lookup.RarityName(rarities[rarityFilter])
+				elseif compact then "Raridade"
+				else "Raridade: todas"
+		)
+		-- O prefixo evita confundir o chip de ordem com o filtro de raridade (ambos podem dizer "Raridade").
+		sortButton:SetText(if compact then "Ord: " .. SORTS[sortIndex].Text else "Ordem: " .. SORTS[sortIndex].Text)
 		roleButton.Button.Visible = kind == "Hero"
+		local chipWidth = if compact then 128 else nil
+		elementButton.Button.Size = UDim2.fromOffset(chipWidth or 200, 48)
+		roleButton.Button.Size = UDim2.fromOffset(chipWidth or 170, 48)
+		rarityButton.Button.Size = UDim2.fromOffset(chipWidth or 210, 48)
+		sortButton.Button.Size = UDim2.fromOffset(chipWidth or 220, 48)
 	end
 
 	elementButton = PixelComponents.PixelButton(bar, {
@@ -297,6 +316,9 @@ function UnitBrowser.new(parent: Instance, trove: Trove.Trove, options: Options)
 			rebuild(false)
 		end,
 	})
+
+	updateLabels()
+	trove:Add(Viewport.Changed:Connect(updateLabels))
 
 	local cell = PixelComponents.UnitCardSize
 	pager = PixelComponents.GridPager(root, {

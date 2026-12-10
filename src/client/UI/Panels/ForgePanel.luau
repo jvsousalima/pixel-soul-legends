@@ -24,6 +24,7 @@ local UnitBrowser = require("../UnitBrowser")
 local UnitInfo = require("../UnitInfo")
 local Format = require("../Format")
 local Lookup = require("../Lookup")
+local PanelHints = require("../PanelHints")
 local Theme = require("../Theme")
 
 local New = PixelComponents.New
@@ -31,6 +32,7 @@ local Color = Theme.Color
 local TextSize = Theme.TextSize
 
 local base: PanelBase.Handle? = nil
+local openHook: (() -> ())? = nil
 
 local function gold(): number
 	return StateController.GetProfile().Currencies.Gold
@@ -391,6 +393,22 @@ local function mount(content: GuiObject, trove: Trove.Trove)
 		end
 	end
 
+	openHook = function()
+		local requested = PanelHints.ConsumeForgeUid()
+		if requested == nil then
+			return
+		end
+		selectedUid = requested
+		kind = if StateController.GetProfile().Inventory.Pets[requested] ~= nil then "Pet" else "Hero"
+		tabs:Select(kind, true)
+		local current = browser
+		if current ~= nil then
+			current:SetKind(kind)
+		end
+	end
+	trove:Add(function()
+		openHook = nil
+	end)
 	base = PanelBase.new(trove, {
 		Sections = { "Inventory", "Currencies", "Team" },
 		Redraw = redraw,
@@ -403,6 +421,10 @@ local panel: ClientTypes.PanelModule = {
 	Mount = mount,
 	OnOpen = function()
 		local handle = base
+		local hook = openHook
+		if hook ~= nil then
+			hook()
+		end
 		if handle ~= nil then
 			handle.Open()
 		end

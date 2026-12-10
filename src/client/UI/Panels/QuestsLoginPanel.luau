@@ -2,7 +2,7 @@
 --[[
 	QuestsLoginPanel.luau — Login diário de 7 dias e missões diárias/semanais (Agente 5).
 
-	O progresso vem do perfil; o resgate é validado no servidor. O contador de reset usa o relógio do
+	O progresso vem do perfil; o resgate é validado no servidor. O contador de reset usa o horário do
 	servidor (StateController.ServerNow) e só roda com o painel aberto.
 ]]
 

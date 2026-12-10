@@ -16,26 +16,26 @@ local definitions: { TitleDef } = {
 	-- Títulos de prestígio vendidos na loja (ids combinados com o Agente 1: NÃO mudar).
 	{
 		Id = "title_brass_baron",
-		Name = "Barão de Latão",
+		Name = "Lorde da Brasa",
 		ColorHex = "#C8963C",
-		Description = "Prestígio da Forja Solar: engrenagens de latão polido.",
+		Description = "Prestígio do Clã da Brasa: chamas que nunca se apagam.",
 	},
 	{
 		Id = "title_star_cartographer",
-		Name = "Cartógrafo Estelar",
+		Name = "Caçador de Cometas",
 		ColorHex = "#F5D45B",
-		Description = "Mapeia constelações para o Observatório Áureo.",
+		Description = "Persegue cometas pela Ordem do Alvorecer.",
 	},
 	{
 		Id = "title_eclipse_regent",
 		Name = "Regente do Eclipse",
 		ColorHex = "#7C86D6",
-		Description = "Governa a Relojoaria do Eclipse entre as horas escuras.",
+		Description = "Governa a Seita do Eclipse entre as sombras.",
 	},
 	-- Títulos concedidos por badges.
 	{
 		Id = "title_gear_pilgrim",
-		Name = "Peregrino das Engrenagens",
+		Name = "Peregrino do Dojo",
 		ColorHex = "#5BBF4A",
 		Description = "Concluiu o Capítulo 5 da campanha.",
 	},
@@ -47,13 +47,13 @@ local definitions: { TitleDef } = {
 	},
 	{
 		Id = "title_apprentice_tinker",
-		Name = "Aprendiz de Relojoeiro",
+		Name = "Novato Promissor",
 		ColorHex = "#3AA0F2",
 		Description = "Alcançou o nível de conta 25.",
 	},
 	{
 		Id = "title_master_artificer",
-		Name = "Mestre Artífice",
+		Name = "Mestre do Dojo",
 		ColorHex = "#F2643A",
 		Description = "Alcançou o nível de conta 50.",
 	},
@@ -83,7 +83,7 @@ local definitions: { TitleDef } = {
 	},
 	{
 		Id = "title_titan_challenger",
-		Name = "Desafiante do Titã",
+		Name = "Desafiante do Colosso",
 		ColorHex = "#E0344F",
 		Description = "Participou de um World Boss.",
 	},
@@ -113,7 +113,7 @@ local definitions: { TitleDef } = {
 	},
 	{
 		Id = "title_archivist",
-		Name = "Arquivista Estelar",
+		Name = "Arquivista dos Heróis",
 		ColorHex = "#3D8BE0",
 		Description = "Completou 50% do Index.",
 	},

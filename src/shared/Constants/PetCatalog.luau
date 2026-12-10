@@ -1,6 +1,7 @@
 --!strict
 --[[
 	PetCatalog.luau — 8 pets originais (7 raridades, 5 elementos) — Agente 3A.
+	Tema visual: Anime Shonen (clãs, dojos, espíritos e técnicas); ids e mecânica inalterados.
 
 	TeamModifiers: passiva aplicada ao time inteiro (a versão Shiny multiplica por ShinyMultiplier).
 	Skill: habilidade periódica (CooldownTicks em passos de simulação; 5 passos = 1 s em 1x).
@@ -44,7 +45,7 @@ local pets: { PetDef } = {
 	pet(
 		"ember_wisp",
 		"Ember Wisp",
-		"Fagulha curiosa que escapou da Forja Solar.",
+		"Fagulha curiosa que escapou do Clã da Brasa.",
 		"Fire",
 		"Common",
 		{ { Stat = "Attack", Percent = 0.03 } },
@@ -52,8 +53,8 @@ local pets: { PetDef } = {
 	),
 	pet(
 		"cog_beetle",
-		"Cog Beetle",
-		"Besouro de casco de engrenagem que protege a equipe.",
+		"Jade Beetle",
+		"Besouro de casco de jade que protege a equipe.",
 		"Nature",
 		"Rare",
 		{ { Stat = "Defense", Percent = 0.05 } },
@@ -70,8 +71,8 @@ local pets: { PetDef } = {
 	),
 	pet(
 		"lumen_moth",
-		"Lumen Moth",
-		"Mariposa de asas de lente que mira o inimigo mais frágil.",
+		"Glow Moth",
+		"Mariposa de asas luminosas que mira o inimigo mais frágil.",
 		"Light",
 		"Rare",
 		{ { Stat = "CritChance", Percent = 0.03 } },
@@ -79,8 +80,8 @@ local pets: { PetDef } = {
 	),
 	pet(
 		"umbra_gearcat",
-		"Umbra Gearcat",
-		"Gato de sombra e engrenagens que salta sobre a presa mais ferida.",
+		"Shadow Cat",
+		"Gato de sombra que salta sobre a presa mais ferida.",
 		"Dark",
 		"Epic",
 		{ { Stat = "Attack", Percent = 0.06 }, { Stat = "CritDamage", Percent = 0.1 } },
@@ -97,8 +98,8 @@ local pets: { PetDef } = {
 	),
 	pet(
 		"brass_phoenixling",
-		"Brass Phoenixling",
-		"Filhote de fênix de latão que canta chamas.",
+		"Phoenix Chick",
+		"Filhote de fênix dourado que canta chamas.",
 		"Fire",
 		"Legendary",
 		{ { Stat = "Attack", Percent = 0.08 }, { Stat = "Speed", Percent = 0.04 } },
@@ -133,15 +134,15 @@ local pets: { PetDef } = {
 	),
 	pet(
 		"chrono_koi",
-		"Chrono Koi",
-		"Carpa de escamas de relógio que nada pelas horas.",
+		"Moon Koi",
+		"Carpa de escamas lunares que nada entre as marés.",
 		"Water",
 		"Secret",
 		{ { Stat = "Speed", Percent = 0.08 }, { Stat = "MaxHp", Percent = 0.08 } },
 		S(
 			"chrono_koi_skill",
 			"Slow Current",
-			"Corrente temporal que atordoa e fere todos os inimigos.",
+			"Corrente lunar que atordoa e fere todos os inimigos.",
 			"AllEnemies",
 			1.0,
 			0,
@@ -151,8 +152,8 @@ local pets: { PetDef } = {
 	),
 	pet(
 		"orrery_fox",
-		"Orrery Fox",
-		"Raposa celeste cujos anéis giram como um planetário.",
+		"Sun Fox",
+		"Raposa celeste de caudas douradas que giram como um sol.",
 		"Light",
 		"Divine",
 		{
@@ -162,8 +163,8 @@ local pets: { PetDef } = {
 		},
 		S(
 			"orrery_fox_skill",
-			"Ring Eclipse",
-			"Anéis celestes ferem e expõem a defesa de todos os inimigos.",
+			"Solar Tails",
+			"Caudas solares ferem e expõem a defesa de todos os inimigos.",
 			"AllEnemies",
 			1.4,
 			0,

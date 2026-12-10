@@ -47,6 +47,7 @@ local PixelComponents = {
 	PlaySfx = Core.PlaySfx,
 	AddLayer = Core.AddLayer,
 	Label = Core.Label,
+	FitText = Core.FitText,
 	PixelFrame = Core.PixelFrame,
 	PixelButton = Core.PixelButton,
 	AnimatedBar = Core.AnimatedBar,
@@ -69,6 +70,7 @@ local PixelComponents = {
 	FocusFooter = Modal.FocusFooter,
 	Confirm = Modal.Confirm,
 	CloseAllModals = Modal.CloseAll,
+	AnyModalOpen = Modal.AnyOpen,
 	Message = Modal.Message,
 }
 

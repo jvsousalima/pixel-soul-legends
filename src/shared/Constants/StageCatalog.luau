@@ -1,6 +1,7 @@
 --!strict
 --[[
 	StageCatalog.luau — Campanha "story_<capitulo>_<estagio>" (gerada em código) + "training_dummy" — Agente 3A.
+	Tema visual: Anime Shonen (clãs, dojos, espíritos e técnicas); ids e mecânica inalterados.
 
 	[BASE: calibrar no playtest] Curvas (n = índice global do estágio, 1..100):
 	- EnemyLevel = 1 + floor((n - 1) * 0.8)  (estágio 100 = nível 80)
@@ -28,16 +29,16 @@ type ChapterSeed = {
 
 -- 10 capítulos, ciclando pelos 5 elementos.
 local chapterSeeds: { ChapterSeed } = {
-	{ Name = "Cinder Docks", Element = "Fire", BossId = "boss_slag_colossus" },
-	{ Name = "Tideglass Canals", Element = "Water", BossId = "boss_brineglass_leviathan" },
-	{ Name = "Cogwood Hollow", Element = "Nature", BossId = "boss_rootwork_behemoth" },
-	{ Name = "Orrery Heights", Element = "Light", BossId = "boss_gilded_orrery_titan" },
-	{ Name = "Eclipse Foundry", Element = "Dark", BossId = "boss_hourless_warden" },
-	{ Name = "Magma Clockworks", Element = "Fire", BossId = "boss_magma_pendulum" },
-	{ Name = "Sunken Observatory", Element = "Water", BossId = "boss_drowned_astrolabe" },
-	{ Name = "Verdigris Spire", Element = "Nature", BossId = "boss_verdigris_wyrm" },
-	{ Name = "Zenith Meridian", Element = "Light", BossId = "boss_meridian_seraph" },
-	{ Name = "Midnight Escapement", Element = "Dark", BossId = "boss_eternal_escapement" },
+	{ Name = "Lantern Fortress", Element = "Fire", BossId = "boss_slag_colossus" },
+	{ Name = "Azure Harbor", Element = "Water", BossId = "boss_brineglass_leviathan" },
+	{ Name = "Whispering Bamboo Grove", Element = "Nature", BossId = "boss_rootwork_behemoth" },
+	{ Name = "Dawn Temple Summit", Element = "Light", BossId = "boss_gilded_orrery_titan" },
+	{ Name = "Eclipse Shrine", Element = "Dark", BossId = "boss_hourless_warden" },
+	{ Name = "Magma Dojo", Element = "Fire", BossId = "boss_magma_pendulum" },
+	{ Name = "Sunken Temple", Element = "Water", BossId = "boss_drowned_astrolabe" },
+	{ Name = "Jade Pagoda", Element = "Nature", BossId = "boss_verdigris_wyrm" },
+	{ Name = "Celestial Gate", Element = "Light", BossId = "boss_meridian_seraph" },
+	{ Name = "Midnight Citadel", Element = "Dark", BossId = "boss_eternal_escapement" },
 }
 
 local ARENA_THEME: { [Element]: string } = {

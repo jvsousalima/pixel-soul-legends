@@ -2,7 +2,8 @@
 --[[
 	SpriteRenderer.luau — Sprites, retratos e ícones para a arena E para a UI (Agente 4).
 
-	- Com id real no AssetRegistry: ImageLabel Pixelated (e animação de sprite sheet horizontal).
+	- Com id real no AssetRegistry: ImageLabel Pixelated (e animação de sprite sheet horizontal). Alias do pivot:
+	  tinta (TintHex), escala nos pés (Scale), espelho (Faces vs. lado pedido) e aura dourada de awakening.
 	- Sem id: fallback procedural do PixelGridFactory desenhado com Frames (retângulos mesclados).
 	  A árvore de Frames de cada desenho é montada UMA vez (cache) e clonada a cada uso.
 	- Nunca lança erro: defId desconhecido vira "?".
@@ -13,6 +14,7 @@ local RunService = game:GetService("RunService")
 local ClientTypes = require("../ClientTypes")
 local AssetRegistry = require("@game/ReplicatedStorage/Shared/Modules/AssetRegistry")
 local PixelGridFactory = require("@game/ReplicatedStorage/Shared/Modules/PixelGridFactory")
+local EnemyCatalog = require("@game/ReplicatedStorage/Shared/Constants/EnemyCatalog")
 
 type PixelGrid = PixelGridFactory.PixelGrid
 
@@ -221,45 +223,85 @@ local function makeGridHandle(parent: Instance, template: Template, silhouette: 
 	return handle
 end
 
+local AURA_COLOR = Color3.fromHex("#F2C14A")
+
+-- Posiciona uma ImageLabel dentro do quadrado 1:1: escala `scale` ancorada nos pés (centro/baixo), espelhada
+-- com tamanho X negativo (Pixelated continua valendo).
+local function placeImage(label: ImageLabel, scale: number, mirror: boolean, lift: number)
+	label.AnchorPoint = Vector2.zero
+	if mirror then
+		label.Position = UDim2.fromScale(0.5 + scale * 0.5, 1 + lift - scale)
+		label.Size = UDim2.fromScale(-scale, scale)
+	else
+		label.Position = UDim2.fromScale(0.5 - scale * 0.5, 1 + lift - scale)
+		label.Size = UDim2.fromScale(scale, scale)
+	end
+end
+
 local function makeImageHandle(
 	parent: Instance,
 	spec: AssetRegistry.ImageSpec,
-	silhouette: boolean
+	silhouette: boolean,
+	mirror: boolean
 ): ClientTypes.SpriteHandle
 	local root = newRoot()
+	local scale = spec.Scale or 1
+	local baseTint = if spec.TintHex ~= nil then toColor(spec.TintHex) else Color3.new(1, 1, 1)
+
+	local function configure(label: ImageLabel)
+		label.BackgroundTransparency = 1
+		label.BorderSizePixel = 0
+		label.Image = spec.Image
+		label.ScaleType = Enum.ScaleType.Stretch
+		label.ResampleMode = Enum.ResamplerMode.Pixelated
+		if spec.FrameCount > 1 and spec.FrameWidth > 0 and spec.FrameHeight > 0 then
+			label.ImageRectSize = Vector2.new(spec.FrameWidth, spec.FrameHeight)
+			label.ImageRectOffset = Vector2.zero
+		elseif spec.FrameWidth > 0 and spec.FrameHeight > 0 then
+			label.ImageRectSize = Vector2.new(spec.FrameWidth, spec.FrameHeight)
+			label.ImageRectOffset = Vector2.new(spec.RectX or 0, spec.RectY or 0)
+		end
+	end
+
+	local halo: ImageLabel? = nil
+	if spec.Aura == true and not silhouette then
+		local glow = Instance.new("ImageLabel")
+		glow.Name = "Aura"
+		configure(glow)
+		glow.ImageColor3 = AURA_COLOR
+		glow.ImageTransparency = 0.45
+		placeImage(glow, scale * 1.1, mirror, 0.02)
+		glow.Parent = root
+		halo = glow
+	end
+
 	local label = Instance.new("ImageLabel")
 	label.Name = "Image"
-	label.BackgroundTransparency = 1
-	label.BorderSizePixel = 0
-	label.Size = UDim2.fromScale(1, 1)
-	label.Image = spec.Image
-	label.ScaleType = Enum.ScaleType.Stretch
-	label.ResampleMode = Enum.ResamplerMode.Pixelated
-	label.ImageColor3 = if silhouette then SILHOUETTE_COLOR else Color3.new(1, 1, 1)
+	configure(label)
+	label.ImageColor3 = if silhouette then SILHOUETTE_COLOR else baseTint
+	placeImage(label, scale, mirror, 0)
 	if spec.FrameCount > 1 and spec.FrameWidth > 0 and spec.FrameHeight > 0 then
-		label.ImageRectSize = Vector2.new(spec.FrameWidth, spec.FrameHeight)
-		label.ImageRectOffset = Vector2.zero
 		registerAnimated(label, spec)
-	elseif spec.FrameWidth > 0 and spec.FrameHeight > 0 then
-		label.ImageRectSize = Vector2.new(spec.FrameWidth, spec.FrameHeight)
 	end
 	label.Parent = root
 
 	local destroyed = false
 	local handle: ClientTypes.SpriteHandle = {
 		Root = root,
-		-- ImageColor3 só multiplica: o flash vira um tingimento (e um leve pisca quando a cor é clara).
+		-- Flash vermelho/tinteado: a cor se mistura à tinta base (sem silhueta branca).
 		SetFlash = function(_self, color: Color3, strength: number)
 			if destroyed or silhouette then
 				return
 			end
 			strength = math.clamp(strength, 0, 1)
-			label.ImageColor3 = Color3.new(1, 1, 1):Lerp(color, strength * 0.6)
-			label.ImageTransparency = if color.R + color.G + color.B > 2.4 then strength * 0.35 else 0
+			label.ImageColor3 = baseTint:Lerp(color, strength * 0.85)
 		end,
 		SetTransparency = function(_self, transparency: number)
 			if not destroyed then
 				label.ImageTransparency = transparency
+				if halo ~= nil then
+					halo.ImageTransparency = 0.45 + (1 - 0.45) * math.clamp(transparency, 0, 1)
+				end
 			end
 		end,
 		Destroy = function(_self)
@@ -310,7 +352,12 @@ local function createUnit(
 		spec = AssetRegistry.GetSprite(spriteKey)
 	end
 	if spec ~= nil then
-		return makeImageHandle(parent, spec, silhouette)
+		local requested: string = if options ~= nil and options.Facing ~= nil
+			then options.Facing
+			elseif EnemyCatalog.ById[defId] ~= nil then "Left"
+			else "Right"
+		local native: string = spec.Faces or "Right"
+		return makeImageHandle(parent, spec, silhouette, requested ~= native)
 	end
 	local key = unitKey(if portrait then "portrait" else "sprite", defId, options)
 	local template = templateFor(key, function()
@@ -332,7 +379,7 @@ local SpriteRenderer: ClientTypes.SpriteRendererApi = {
 	CreateIcon = function(parent, iconKey)
 		local spec = AssetRegistry.GetIcon(iconKey)
 		if spec ~= nil then
-			return makeImageHandle(parent, spec, false)
+			return makeImageHandle(parent, spec, false, false)
 		end
 		local key = if PixelGridFactory.HasIcon(iconKey) then iconKey else "Question"
 		local template = templateFor("icon|" .. key, function()

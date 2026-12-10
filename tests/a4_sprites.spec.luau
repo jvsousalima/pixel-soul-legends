@@ -153,6 +153,117 @@ check(
 )
 
 -- ---------------------------------------------------------------------
+-- Pivot: arte real, alias e fundos (docs/PIVOT_SHONEN.md)
+-- ---------------------------------------------------------------------
+
+local ID_FLAME = "rbxassetid://76991444117612"
+local ID_THUNDER = "rbxassetid://106461062842845"
+local ID_SPIRIT = "rbxassetid://80340113679329"
+local ID_ECLIPSE = "rbxassetid://89139303623295"
+local ID_BOSS = "rbxassetid://95798382488220"
+local heroImages = { [ID_FLAME] = true, [ID_THUNDER] = true, [ID_SPIRIT] = true, [ID_ECLIPSE] = true }
+
+local function spriteOf(key: string): AssetRegistry.ImageSpec
+	return AssetRegistry.Sprites[key]
+end
+
+check("cinder_apprentice = flame", spriteOf("cinder_apprentice").Image == ID_FLAME)
+check("lumen_cadet = thunder", spriteOf("lumen_cadet").Image == ID_THUNDER)
+check("aurum_sentinel = spirit", spriteOf("aurum_sentinel").Image == ID_SPIRIT)
+check("void_chronarch = eclipse", spriteOf("void_chronarch").Image == ID_ECLIPSE)
+check("boss_slag_colossus = boss", spriteOf("boss_slag_colossus").Image == ID_BOSS)
+check(
+	"os 3 iniciais com sprites distintos",
+	spriteOf("cinder_apprentice").Image ~= spriteOf("brine_guardian").Image
+		and spriteOf("brine_guardian").Image ~= spriteOf("gear_sprout").Image
+		and spriteOf("cinder_apprentice").Image ~= spriteOf("gear_sprout").Image
+)
+check("brine_guardian (Tank) = spirit", spriteOf("brine_guardian").Image == ID_SPIRIT)
+check("gear_sprout (Support) = thunder", spriteOf("gear_sprout").Image == ID_THUNDER)
+
+local exclusiveEclipse = 0
+for _, id in HeroCatalog.Order do
+	local def = HeroCatalog.ById[id]
+	local spec = spriteOf(def.SpriteKey)
+	check("heroi com sprite real " .. id, spec.Image ~= "" and heroImages[spec.Image] == true)
+	if spec.Image == ID_ECLIPSE then
+		exclusiveEclipse += 1
+		check("eclipse so do void_chronarch", id == "void_chronarch")
+	end
+	local portrait = AssetRegistry.Portraits[def.SpriteKey]
+	check(
+		"retrato recortado " .. id,
+		portrait.Image == spec.Image and portrait.FrameWidth > 0 and portrait.FrameHeight > 0
+	)
+	if id ~= "void_chronarch" and id ~= "cinder_apprentice" and id ~= "lumen_cadet" and id ~= "aurum_sentinel" then
+		local expected = if def.Role == "Tank"
+			then ID_SPIRIT
+			elseif def.Role == "Support" then ID_THUNDER
+			elseif def.Element == "Light" or def.Element == "Dark" then ID_THUNDER
+			else ID_FLAME
+		check("regra de papel/elemento " .. id, spec.Image == expected)
+	end
+end
+check("sprite do eclipse exclusivo", exclusiveEclipse == 1)
+
+for _, id in AwakeningCatalog.Order do
+	local def = AwakeningCatalog.ById[id]
+	local spec = spriteOf(def.SpriteKey)
+	check(
+		"despertado usa o sprite do heroi base " .. id,
+		spec.Image == spriteOf(HeroCatalog.ById[def.HeroId].SpriteKey).Image
+	)
+	check("despertado com aura " .. id, spec.Aura == true)
+	check("heroi base sem aura " .. id, spriteOf(def.HeroId).Aura ~= true)
+end
+
+for _, id in PetCatalog.Order do
+	check("pet segue em Pixel Grid " .. id, spriteOf(PetCatalog.ById[id].SpriteKey).Image == "")
+end
+
+check("chave minion reservada vazia", spriteOf(AssetRegistry.MinionKey).Image == "")
+check("chave brute reservada vazia", spriteOf(AssetRegistry.BruteKey).Image == "")
+for _, id in EnemyCatalog.Order do
+	local def = EnemyCatalog.ById[id]
+	local spec = spriteOf(def.SpriteKey)
+	if def.IsBoss then
+		check("chefe usa a arte do chefe " .. id, spec.Image == ID_BOSS and spec.Faces == "Left")
+		if id ~= "boss_slag_colossus" then
+			-- O chefe com arte própria (Fire) fica na cor nativa; os demais ganham tinta do elemento.
+			check(
+				"chefe com tinta do elemento " .. id,
+				spec.TintHex ~= nil and string.match(spec.TintHex, "^#%x%x%x%x%x%x$") ~= nil
+			)
+			check("chefe em escala cheia " .. id, spec.Scale == 1)
+		end
+	elseif string.sub(id, 1, 7) == "minion_" then
+		check("minion stand-in de heroi " .. id, heroImages[spec.Image] == true and spec.Faces == "Right")
+		check("minion com tinta sombria e escala 0,9 " .. id, spec.TintHex ~= nil and spec.Scale == 0.9)
+	elseif string.sub(id, 1, 6) == "brute_" then
+		check("brute = chefe a 75% " .. id, spec.Image == ID_BOSS and spec.Scale == 0.75 and spec.TintHex ~= nil)
+	elseif id == "training_dummy" then
+		check("boneco de treino segue em Pixel Grid", spec.Image == "")
+	end
+end
+
+local lantern = AssetRegistry.GetBackdrop("lantern_fortress")
+local rivals = AssetRegistry.GetBackdrop("eclipse_rivals")
+local slash = AssetRegistry.GetVfx("anime_slash")
+check("fundo lantern_fortress", lantern ~= nil and lantern.Image == "rbxassetid://105891726422074")
+check("banner eclipse_rivals", rivals ~= nil and rivals.Image == "rbxassetid://84920138723379")
+check("vfx anime_slash", slash ~= nil and slash.Image == "rbxassetid://86715172416736")
+check(
+	"fundo desconhecido = nil",
+	AssetRegistry.GetBackdrop("nao_existe") == nil and AssetRegistry.GetVfx("nao_existe") == nil
+)
+for key, spec in AssetRegistry.Backdrops do
+	check("fundo id valido " .. key, checkId(spec.Image))
+end
+for key, spec in AssetRegistry.Vfx do
+	check("vfx id valido " .. key, checkId(spec.Image))
+end
+
+-- ---------------------------------------------------------------------
 -- Ícones
 -- ---------------------------------------------------------------------
 

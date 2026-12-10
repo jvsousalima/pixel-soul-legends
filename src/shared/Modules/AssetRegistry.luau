@@ -7,6 +7,10 @@
 	- sons: arquivo nativo da engine (campo Fallback, só a lista NATIVE_SOUNDS) ou silêncio.
 	Para publicar arte real, basta preencher uma entrada nas tabelas *_OVERRIDES abaixo.
 
+	Pivot Anime Shonen: sprites reais (docs/PIVOT_SHONEN.md). Heróis/inimigos sem arte própria recebem ALIAS
+	(stand-in por papel/elemento, chefes = chefe com tinta do elemento, minions/brutes provisórios). Pets seguem em
+	Pixel Grid. Os campos opcionais de ImageSpec (TintHex, Scale, Faces, Aura, RectX/RectY) descrevem o alias.
+
 	Módulo puro: sem Instances, requer apenas catálogos.
 ]]
 
@@ -22,6 +26,13 @@ export type ImageSpec = {
 	FrameWidth: number, -- px de um quadro
 	FrameHeight: number,
 	FPS: number,
+	-- Opcionais (alias/stand-in e recortes). Ausentes = comportamento padrão.
+	TintHex: string?, -- tinta base (ImageColor3), ex. "#8A5048"
+	Scale: number?, -- escala do desenho dentro do quadrado (ancorada nos pés), padrão 1
+	Faces: ("Right" | "Left")?, -- lado para onde a arte olha; o renderer espelha se o pedido for o oposto
+	Aura: boolean?, -- awakening: halo dourado atrás do sprite
+	RectX: number?, -- recorte (px) para retratos; só vale com FrameWidth/FrameHeight > 0
+	RectY: number?,
 }
 
 -- Entrada parcial aceita nos *_OVERRIDES (o resto recebe padrão).
@@ -31,6 +42,12 @@ export type ImageOverride = {
 	FrameWidth: number?,
 	FrameHeight: number?,
 	FPS: number?,
+	TintHex: string?,
+	Scale: number?,
+	Faces: ("Right" | "Left")?,
+	Aura: boolean?,
+	RectX: number?,
+	RectY: number?,
 }
 
 export type SoundSpec = {
@@ -55,8 +72,35 @@ export type SoundOverride = {
 -- =====================================================================
 
 -- Chave = SpriteKey do catálogo (herói, "<herói>_awakened", pet, inimigo, chefe, training_dummy).
-local SPRITE_OVERRIDES: { [string]: ImageOverride } = {}
+local ID_HERO_FLAME = "rbxassetid://76991444117612"
+local ID_HERO_THUNDER = "rbxassetid://106461062842845"
+local ID_HERO_SPIRIT = "rbxassetid://80340113679329"
+local ID_HERO_ECLIPSE = "rbxassetid://89139303623295"
+local ID_BOSS_ONI = "rbxassetid://95798382488220"
+local ID_BG_LANTERN = "rbxassetid://105891726422074"
+local ID_BANNER_ECLIPSE = "rbxassetid://84920138723379"
+local ID_VFX_SLASH = "rbxassetid://86715172416736"
+
+local SPRITE_OVERRIDES: { [string]: ImageOverride } = {
+	cinder_apprentice = { Image = ID_HERO_FLAME, Faces = "Right" }, -- Blaze Snap
+	lumen_cadet = { Image = ID_HERO_THUNDER, Faces = "Right" }, -- Volt Ronin
+	aurum_sentinel = { Image = ID_HERO_SPIRIT, Faces = "Right" }, -- Aura Paladin
+	void_chronarch = { Image = ID_HERO_ECLIPSE, Faces = "Right" }, -- Abyss Blade (exclusivo)
+	boss_slag_colossus = { Image = ID_BOSS_ONI, Faces = "Left" }, -- Crimson Shogun
+	-- Ainda sem arte: o usuário vai gerar. Preencher aqui (Image = "rbxassetid://...").
+	minion_shadow_rogue = { Image = "", Faces = "Left" },
+	minion_cursed_oni = { Image = "", Faces = "Left" },
+}
 local PORTRAIT_OVERRIDES: { [string]: ImageOverride } = {}
+-- Fundos de tela cheia e banners (chaves em AssetRegistry.Backdrops).
+local BACKDROP_OVERRIDES: { [string]: ImageOverride } = {
+	lantern_fortress = { Image = ID_BG_LANTERN }, -- palco 1440x810
+	eclipse_rivals = { Image = ID_BANNER_ECLIPSE }, -- banner do Summon 1440x810
+}
+-- Efeitos de golpe (chaves em AssetRegistry.Vfx).
+local VFX_OVERRIDES: { [string]: ImageOverride } = {
+	anime_slash = { Image = ID_VFX_SLASH }, -- arco azul, curva aberta para a esquerda
+}
 -- Chave = IconKey (AssetRegistry.IconKeys).
 local ICON_OVERRIDES: { [string]: ImageOverride } = {}
 local SOUND_OVERRIDES: { [string]: SoundOverride } = {}
@@ -201,8 +245,21 @@ local function makeImage(override: ImageOverride?): ImageSpec
 		spec.FrameWidth = override.FrameWidth or 0
 		spec.FrameHeight = override.FrameHeight or 0
 		spec.FPS = override.FPS or 8
+		spec.TintHex = override.TintHex
+		spec.Scale = override.Scale
+		spec.Faces = override.Faces
+		spec.Aura = override.Aura
+		spec.RectX = override.RectX
+		spec.RectY = override.RectY
+	end
+	if override ~= nil and override.Faces ~= nil then
+		spec.Faces = override.Faces
 	end
 	return spec
+end
+
+local function cloneSpec(spec: ImageSpec): ImageSpec
+	return table.clone(spec)
 end
 
 local function makeSound(key: string, looped: boolean): SoundSpec
@@ -235,6 +292,13 @@ local portraits: { [string]: ImageSpec } = {}
 local icons: { [string]: ImageSpec } = {}
 local sounds: { [string]: SoundSpec } = {}
 
+local KEY_FLAME = "cinder_apprentice"
+local KEY_THUNDER = "lumen_cadet"
+local KEY_SPIRIT = "aurum_sentinel"
+local KEY_BOSS = "boss_slag_colossus"
+local MINION_KEY = "minion_shadow_rogue"
+local BRUTE_KEY = "minion_cursed_oni"
+
 local function registerSprite(key: string)
 	if sprites[key] == nil then
 		table.insert(spriteKeys, key)
@@ -255,6 +319,144 @@ end
 for _, id in EnemyCatalog.Order do
 	registerSprite(EnemyCatalog.ById[id].SpriteKey)
 end
+-- Chaves reservadas para a arte futura de minions/brutes (vazias até o usuário enviar).
+registerSprite(MINION_KEY)
+registerSprite(BRUTE_KEY)
+
+-- ---------------------------------------------------------------------
+-- Alias (stand-ins) — docs/PIVOT_SHONEN.md seção 2
+-- ---------------------------------------------------------------------
+
+-- Regra de papel/elemento (os 3 heróis iniciais já ficam distintos): Tank -> spirit, Support -> thunder,
+-- DPS -> flame (Fire/Water/Nature) ou thunder (Light/Dark).
+local function heroStandInKey(role: string, element: string): string
+	if role == "Tank" then
+		return KEY_SPIRIT
+	elseif role == "Support" then
+		return KEY_THUNDER
+	end
+	if element == "Light" or element == "Dark" then
+		return KEY_THUNDER
+	end
+	return KEY_FLAME
+end
+
+-- Minion provisório: herói espelhado com tinta sombria do elemento.
+local MINION_STANDIN_KEY: { [string]: string } = {
+	Fire = KEY_FLAME,
+	Water = KEY_SPIRIT,
+	Nature = KEY_THUNDER,
+	Light = KEY_THUNDER,
+	Dark = KEY_FLAME,
+}
+local MINION_DARK_TINT: { [string]: string } = {
+	Fire = "#9A5A50",
+	Water = "#506C98",
+	Nature = "#52805A",
+	Light = "#9C8F5E",
+	Dark = "#4B4D6A",
+}
+-- Tinta suave para chefes/brutes por elemento (Fire fica na cor nativa da arte).
+local ELEMENT_SOFT_TINT: { [string]: string } = {
+	Fire = "#FFFFFF",
+	Water = "#9CC8FF",
+	Nature = "#A8E4A0",
+	Light = "#FFE8A0",
+	Dark = "#9CA2CC",
+}
+local PORTRAIT_RECT = { X = 52, Y = 6, Size = 272 } -- busto do sprite 384x384
+
+local function portraitOf(base: ImageSpec): ImageSpec
+	local spec = cloneSpec(base)
+	spec.FrameWidth = PORTRAIT_RECT.Size
+	spec.FrameHeight = PORTRAIT_RECT.Size
+	spec.RectX = PORTRAIT_RECT.X
+	spec.RectY = PORTRAIT_RECT.Y
+	spec.Scale = nil
+	return spec
+end
+
+local function setAlias(key: string, spec: ImageSpec, withPortrait: boolean)
+	sprites[key] = spec
+	if withPortrait and portraits[key] ~= nil and portraits[key].Image == "" then
+		portraits[key] = portraitOf(spec)
+	end
+end
+
+local function applyAliases()
+	-- Heróis
+	for _, id in HeroCatalog.Order do
+		local def = HeroCatalog.ById[id]
+		local key = def.SpriteKey
+		if sprites[key].Image == "" then
+			local base = sprites[heroStandInKey(def.Role, def.Element)]
+			setAlias(key, cloneSpec(base), true)
+		elseif portraits[key].Image == "" then
+			portraits[key] = portraitOf(sprites[key])
+		end
+	end
+	-- Awakening = sprite do herói base + aura dourada
+	for _, id in AwakeningCatalog.Order do
+		local def = AwakeningCatalog.ById[id]
+		local baseHero = HeroCatalog.ById[def.HeroId]
+		local spec = cloneSpec(sprites[baseHero.SpriteKey])
+		spec.Aura = true
+		sprites[def.SpriteKey] = spec
+		portraits[def.SpriteKey] = portraitOf(spec)
+	end
+	-- Inimigos
+	local minionArt = sprites[MINION_KEY]
+	local bruteArt = sprites[BRUTE_KEY]
+	local bossArt = sprites[KEY_BOSS]
+	for _, id in EnemyCatalog.Order do
+		local def = EnemyCatalog.ById[id]
+		local key = def.SpriteKey
+		if def.IsBoss then
+			if sprites[key].Image == "" then
+				local spec = cloneSpec(bossArt)
+				spec.TintHex = ELEMENT_SOFT_TINT[def.Element]
+				spec.Scale = 1
+				spec.Faces = "Left"
+				setAlias(key, spec, false)
+			end
+		elseif string.sub(id, 1, 7) == "minion_" then
+			local spec: ImageSpec
+			if minionArt.Image ~= "" then
+				spec = cloneSpec(minionArt)
+				spec.TintHex = ELEMENT_SOFT_TINT[def.Element]
+			else
+				spec = cloneSpec(sprites[MINION_STANDIN_KEY[def.Element] or KEY_FLAME])
+				spec.TintHex = MINION_DARK_TINT[def.Element]
+				spec.Scale = 0.9
+				spec.Faces = "Right" -- a arte olha para a direita; o renderer espelha para o inimigo
+			end
+			setAlias(key, spec, true)
+		elseif string.sub(id, 1, 6) == "brute_" then
+			local spec: ImageSpec
+			if bruteArt.Image ~= "" then
+				spec = cloneSpec(bruteArt)
+				spec.TintHex = ELEMENT_SOFT_TINT[def.Element]
+			else
+				spec = cloneSpec(bossArt)
+				spec.TintHex = ELEMENT_SOFT_TINT[def.Element]
+				spec.Scale = 0.75
+				spec.Faces = "Left"
+			end
+			setAlias(key, spec, false)
+		end
+	end
+end
+applyAliases()
+
+local backdrops: { [string]: ImageSpec } = {}
+for key, override in BACKDROP_OVERRIDES do
+	backdrops[key] = makeImage(override)
+end
+local vfx: { [string]: ImageSpec } = {}
+for key, override in VFX_OVERRIDES do
+	vfx[key] = makeImage(override)
+end
+
 for _, key in ICON_KEYS do
 	icons[key] = makeImage(ICON_OVERRIDES[key])
 end
@@ -275,6 +477,10 @@ AssetRegistry.NativeSounds = table.freeze(table.clone(NATIVE_SOUNDS))
 AssetRegistry.Sprites = sprites :: { [string]: ImageSpec }
 AssetRegistry.Portraits = portraits :: { [string]: ImageSpec }
 AssetRegistry.Icons = icons :: { [string]: ImageSpec }
+AssetRegistry.Backdrops = backdrops :: { [string]: ImageSpec }
+AssetRegistry.Vfx = vfx :: { [string]: ImageSpec }
+AssetRegistry.MinionKey = MINION_KEY
+AssetRegistry.BruteKey = BRUTE_KEY
 AssetRegistry.Sounds = sounds :: { [string]: SoundSpec }
 
 function AssetRegistry.IsValidAssetId(id: string): boolean
@@ -319,6 +525,15 @@ function AssetRegistry.GetIcon(key: string): ImageSpec?
 		return spec
 	end
 	return nil
+end
+
+-- Fundo de tela cheia/banner. Image == "" => o chamador usa o próprio fallback (cor sólida/gradiente).
+function AssetRegistry.GetBackdrop(key: string): ImageSpec?
+	return backdrops[key]
+end
+
+function AssetRegistry.GetVfx(key: string): ImageSpec?
+	return vfx[key]
 end
 
 function AssetRegistry.GetSound(key: string): SoundSpec?

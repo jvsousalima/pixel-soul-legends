@@ -1,6 +1,7 @@
 --!strict
 --[[
 	AwakeningCatalog.luau — 8 Awakenings (Id = "<heroId>_awakened") — Agente 3A.
+	Tema visual: Anime Shonen (clãs, dojos, espíritos e técnicas); ids e mecânica inalterados.
 
 	[BASE: calibrar no playtest] Requisitos e custos por raridade (sinks de Gold/BoundGems):
 	Rare 30/3 cópias, Epic 40/4, Legendary 50/5, Mythic 60/6, Divine 70/6.
@@ -48,8 +49,8 @@ end
 local awakenings: { AwakeningDef } = {
 	awakening(
 		"chrono_weaver",
-		"Chrono Weaver, Hora Suspensa",
-		"O tecelão fecha o relógio: a runa atordoa por mais tempo e enfraquece muito mais.",
+		"Mist Sage, Lua Cheia",
+		"O sábio ergue a lua cheia: o selo atordoa por mais tempo e enfraquece muito mais.",
 		30,
 		3,
 		20000,
@@ -57,8 +58,8 @@ local awakenings: { AwakeningDef } = {
 		1.35,
 		U(
 			"chrono_weaver_awakened_ult",
-			"Suspended Hour",
-			"Runa de hora suspensa: atordoa e enfraquece severamente todos os inimigos.",
+			"Full Moon Seal",
+			"Selo da lua cheia: atordoa e enfraquece severamente todos os inimigos.",
 			"AllEnemies",
 			1.2,
 			0,
@@ -68,8 +69,8 @@ local awakenings: { AwakeningDef } = {
 	),
 	awakening(
 		"rune_tinkerer",
-		"Rune Tinkerer, Grande Alambique",
-		"A forma despertada transforma o frasco esmeralda num alambique que sustenta a equipe inteira.",
+		"Rune Shaman, Ancestral",
+		"A forma ancestral desperta o espírito dos antepassados no amuleto, sustentando a equipe inteira.",
 		40,
 		4,
 		50000,
@@ -77,8 +78,8 @@ local awakenings: { AwakeningDef } = {
 		1.45,
 		U(
 			"rune_tinkerer_awakened_ult",
-			"Grand Alembic Overdrive",
-			"Alambique de runas: ataque muito maior, regeneração, escudo e cura para toda a equipe.",
+			"Ancestral Rune Overdrive",
+			"Runas ancestrais: ataque muito maior, regeneração, escudo e cura para toda a equipe.",
 			"AllAllies",
 			0,
 			1.2,
@@ -88,8 +89,8 @@ local awakenings: { AwakeningDef } = {
 	),
 	awakening(
 		"thorn_automaton",
-		"Thorn Automaton, Roseira de Ferro",
-		"A roseira de ferro floresce em escudos de espinhos e quebra a defesa inimiga.",
+		"Bramble Guardian, Rei dos Espinhos",
+		"O rei dos espinhos floresce em armaduras de espinhos e quebra a defesa inimiga.",
 		40,
 		4,
 		50000,
@@ -97,8 +98,8 @@ local awakenings: { AwakeningDef } = {
 		1.45,
 		U(
 			"thorn_automaton_awakened_ult",
-			"Ironbloom Gearstorm",
-			"Tempestade de espinhos de ferro: fere, envenena e expõe a defesa de todos os inimigos.",
+			"Thornking Storm",
+			"Tempestade do rei dos espinhos: fere, envenena e expõe a defesa de todos os inimigos.",
 			"AllEnemies",
 			1.4,
 			0,
@@ -108,8 +109,8 @@ local awakenings: { AwakeningDef } = {
 	),
 	awakening(
 		"solar_smith",
-		"Solar Smith, Forjado em Sol",
-		"O ferreiro funde-se ao sol cativo: cada golpe queima como uma supernova.",
+		"Sunfire Striker, Sol Pleno",
+		"O lutador se funde ao sol pleno: cada golpe queima como uma supernova.",
 		50,
 		5,
 		150000,
@@ -117,7 +118,7 @@ local awakenings: { AwakeningDef } = {
 		1.6,
 		U(
 			"solar_smith_awakened_ult",
-			"Sunforged Supernova",
+			"Sunborn Supernova",
 			"Supernova ampliada que carboniza todos os inimigos.",
 			"AllEnemies",
 			2.8,
@@ -128,8 +129,8 @@ local awakenings: { AwakeningDef } = {
 	),
 	awakening(
 		"star_cartographer",
-		"Star Cartographer, Atlas Celeste",
-		"O atlas celeste revela o céu inteiro: cura e ataque ainda maiores para a equipe.",
+		"Comet Mystic, Chuva de Estrelas",
+		"A chuva de estrelas ilumina o campo: cura e ataque ainda maiores para a equipe.",
 		50,
 		5,
 		150000,
@@ -137,8 +138,8 @@ local awakenings: { AwakeningDef } = {
 		1.6,
 		U(
 			"star_cartographer_awakened_ult",
-			"Celestial Atlas",
-			"Atlas do céu: cura forte, ataque e defesa maiores para toda a equipe.",
+			"Starfall Guidance",
+			"Guia das estrelas cadentes: cura forte, ataque e defesa maiores para toda a equipe.",
 			"AllAllies",
 			0,
 			2.4,
@@ -148,8 +149,8 @@ local awakenings: { AwakeningDef } = {
 	),
 	awakening(
 		"umbral_regulator",
-		"Umbral Regulator, Hora Zero",
-		"A hora zero chega: o édito silencia por mais tempo e ainda atordoa os inimigos.",
+		"Night Bastion, Meia-Noite Eterna",
+		"A meia-noite eterna chega: o decreto silencia por mais tempo e ainda atordoa os inimigos.",
 		50,
 		5,
 		150000,
@@ -157,8 +158,8 @@ local awakenings: { AwakeningDef } = {
 		1.6,
 		U(
 			"umbral_regulator_awakened_ult",
-			"Zero Hour Edict",
-			"Édito da hora zero: silencia, atordoa e enfraquece todos os inimigos.",
+			"Midnight Decree",
+			"Decreto da meia-noite: silencia, atordoa e enfraquece todos os inimigos.",
 			"AllEnemies",
 			1.6,
 			0,
@@ -168,8 +169,8 @@ local awakenings: { AwakeningDef } = {
 	),
 	awakening(
 		"phoenix_horologist",
-		"Phoenix Horologist, Alvorada Eterna",
-		"A fênix renasce a cada badalada: dano devastador e cura maior ao relojoeiro.",
+		"Ashen Phoenix, Renascimento Dourado",
+		"A fênix renasce em ouro: dano devastador e cura maior ao lutador.",
 		60,
 		6,
 		400000,
@@ -177,8 +178,8 @@ local awakenings: { AwakeningDef } = {
 		1.75,
 		U(
 			"phoenix_horologist_awakened_ult",
-			"Eternal Dawn Chime",
-			"Badalada da alvorada eterna: queimadura intensa em todos e grande cura própria.",
+			"Golden Rebirth",
+			"Renascimento dourado: queimadura intensa em todos e grande cura própria.",
 			"AllEnemies",
 			3.4,
 			1.2,
@@ -188,8 +189,8 @@ local awakenings: { AwakeningDef } = {
 	),
 	awakening(
 		"astral_arbiter",
-		"Astral Arbiter, Soberano Estelar",
-		"A auréola se recompõe: o soberano julga o céu e a terra com estrelas incandescentes.",
+		"Radiant Sovereign, Coroa de Luz",
+		"A coroa de luz se recompõe: o soberano julga o céu e a terra com estrelas incandescentes.",
 		70,
 		6,
 		1000000,
@@ -197,8 +198,8 @@ local awakenings: { AwakeningDef } = {
 		1.8,
 		U(
 			"astral_arbiter_awakened_ult",
-			"Sovereign Judgement",
-			"Julgamento soberano: chuva de estrelas devastadora que expõe a defesa de todos.",
+			"Crown Judgement",
+			"Julgamento da coroa: chuva de estrelas devastadora que expõe a defesa de todos.",
 			"AllEnemies",
 			5.0,
 			0,

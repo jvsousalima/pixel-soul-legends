@@ -1,8 +1,8 @@
 --!strict
 --[[
-	Theme.luau — Tokens "Arcanepunk Celestial" e StyleSheet da UI (Agente 5).
+	Theme.luau — Tokens "Anime Shonen" (JRPG retrô, dourado + índigo) e StyleSheet da UI (Agente 5).
 
-	Instrumento astronômico de latão sobre a noite: azul-noite, latão, marfim, verdete (teal) e brasa.
+	Molduras duplas douradas com contorno de tinta sobre fundos índigo profundos; marfim, verdete (teal) e brasa.
 	Proibido roxo-neon, gradiente suave, cantos redondos e vidro.
 
 	O StyleSheet cuida da tipografia por tag (fonte e cor) e das rolagens/campos de texto; o resto
@@ -21,10 +21,10 @@ end
 
 Theme.Color = {
 	Ink = hex("#14121D"),
-	Deep = hex("#10162A"),
-	Night = hex("#1A2036"),
-	Surface = hex("#232B47"),
-	SurfaceHi = hex("#2E3858"),
+	Deep = hex("#100E2A"),
+	Night = hex("#181436"),
+	Surface = hex("#231F4D"),
+	SurfaceHi = hex("#322C68"),
 	Brass = hex("#C8963E"),
 	BrassHi = hex("#F0CE7C"),
 	BrassDark = hex("#7A5524"),
@@ -36,7 +36,7 @@ Theme.Color = {
 	Ember = hex("#E0562F"),
 	EmberHi = hex("#FF8A5C"),
 	EmberDark = hex("#8F2E14"),
-	Scrim = hex("#080A14"),
+	Scrim = hex("#0A0818"),
 }
 
 Theme.CurrencyColor = {
@@ -82,7 +82,7 @@ Theme.Tag = {
 	Body = "PslBody", -- corpo legível, marfim
 	Muted = "PslMuted", -- corpo legível, secundário
 	Number = "PslNumber", -- fonte pixel, marfim
-	Ink = "PslInk", -- corpo em negrito, tinta (sobre latão)
+	Ink = "PslInk", -- corpo em negrito, tinta (sobre dourado)
 	Scroll = "PslScroll",
 	Input = "PslInput",
 }
@@ -158,7 +158,7 @@ function Theme.Tagged<T>(instance: T & Instance, tag: string): T & Instance
 	return instance
 end
 
--- Contorno de seleção do gamepad: um quadro de latão claro, sem preenchimento.
+-- Contorno de seleção do gamepad: um quadro dourado claro, sem preenchimento.
 function Theme.SelectionImage(): GuiObject
 	local existing = selectionImage
 	if existing ~= nil then

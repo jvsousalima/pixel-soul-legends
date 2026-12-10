@@ -5,7 +5,7 @@
 	Compras com Robux abrem o prompt oficial do MarketplaceService; o cliente NUNCA concede nada: o
 	servidor entrega no ProcessReceipt / checagem de gamepass e o perfil muda por patch. Id 0 no
 	catálogo = produto ainda não criado: botão desabilitado "Em breve". O VIP resgata as 500 gemas
-	diárias pelo servidor (relógio global).
+	diárias pelo servidor (horário global).
 ]]
 
 local MarketplaceService = game:GetService("MarketplaceService")
@@ -153,7 +153,7 @@ local function mount(content: GuiObject, trove: Trove.Trove)
 			local available = Progress.VipDailyAvailable(profile, now)
 			card(
 				"Gemas diárias do VIP",
-				"Resgate as Gemas Premium do dia. O reset segue o relógio global (meia-noite UTC).",
+				"Resgate as Gemas Premium do dia. O reset segue o horário global (meia-noite UTC).",
 				if available
 					then "Disponível agora"
 					else `Próximo em {Format.Duration(Progress.SecondsToDailyReset(now))}`,

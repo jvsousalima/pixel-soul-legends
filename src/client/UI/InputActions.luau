@@ -54,7 +54,7 @@ type ContextKind = "Lobby" | "Battle" | "Menu" | "Block"
 local K = Enum.KeyCode
 
 local LOBBY_ACTIONS: { ActionSpec } = {
-	{ Name = "Play", Keys = { K.P }, Pads = { K.ButtonY } },
+	{ Name = "Play", Keys = { K.P }, Pads = { K.ButtonStart } },
 	{ Name = "OpenTeam", Keys = { K.T }, Pads = {} },
 	{ Name = "OpenSummon", Keys = { K.G }, Pads = {} },
 	{ Name = "OpenForge", Keys = { K.F }, Pads = {} },
@@ -65,7 +65,7 @@ local LOBBY_ACTIONS: { ActionSpec } = {
 	{ Name = "OpenCodes", Keys = { K.C }, Pads = {} },
 	{ Name = "OpenSettings", Keys = { K.O }, Pads = {} },
 	{ Name = "OpenPrivate", Keys = { K.V }, Pads = {} },
-	{ Name = "ToggleMenu", Keys = {}, Pads = { K.ButtonX } },
+	{ Name = "ToggleMenu", Keys = {}, Pads = { K.ButtonSelect } },
 }
 
 local BATTLE_ACTIONS: { ActionSpec } = {
@@ -102,7 +102,8 @@ local function refresh()
 	if lobby == nil or battle == nil or menu == nil or block == nil then
 		return
 	end
-	lobby.Enabled = not battleActive
+	-- O palco roda sempre atrás da UI: atalhos dos painéis valem em batalha também.
+	lobby.Enabled = true
 	battle.Enabled = battleActive
 	menu.Enabled = menuDepth > 0
 	block.Enabled = battleActive or menuDepth > 0

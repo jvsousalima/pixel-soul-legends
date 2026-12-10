@@ -12,6 +12,7 @@ local PetCatalog = require("../src/shared/Constants/PetCatalog")
 local EnemyCatalog = require("../src/shared/Constants/EnemyCatalog")
 local ModeCatalog = require("../src/shared/Constants/ModeCatalog")
 local StageCatalog = require("../src/shared/Constants/StageCatalog")
+local TitleCatalog = require("../src/shared/Constants/TitleCatalog")
 local Types = require("../src/shared/Types")
 
 local passed = 0
@@ -343,6 +344,88 @@ for _, kind in { "Story", "Raid", "WorldBoss", "Infinite", "BossRush", "Elementa
 	check("modo " .. kind, kinds[kind] == true)
 end
 check("modo story com todos os estágios", #ModeCatalog.ById.story.StageIds == chapters * perChapter)
+
+-- Tema Anime Shonen: nenhum texto visível pode lembrar o tema antigo (ids e chaves internas ficam de fora).
+local FORBIDDEN = {
+	"clock",
+	"gear",
+	"cog",
+	"brass",
+	"relojo",
+	"engrenag",
+	"latão",
+	"alquim",
+	"arcanepunk",
+	"orrery",
+	"astrolab",
+	"pendulum",
+	"escapement",
+	"observat",
+}
+
+local function checkText(owner: string, text: string)
+	local lowered = string.lower(text)
+	for _, word in FORBIDDEN do
+		if string.find(lowered, word, 1, true) ~= nil then
+			check(string.format("texto proibido '%s' em %s: %s", word, owner, text), false)
+			return
+		end
+	end
+	passed += 1
+end
+
+local function checkSkill(owner: string, skill: Types.SkillDef?)
+	if skill ~= nil then
+		checkText(owner .. "/" .. skill.Id .. ".Name", skill.Name)
+		checkText(owner .. "/" .. skill.Id .. ".Description", skill.Description)
+	end
+end
+
+for _, id in HeroCatalog.Order do
+	local def = HeroCatalog.ById[id]
+	checkText(id .. ".Name", def.Name)
+	checkText(id .. ".Title", def.Title)
+	checkText(id .. ".Description", def.Description)
+	checkText(id .. ".Faction", def.Faction)
+	checkSkill(id, def.Basic)
+	checkSkill(id, def.Ultimate)
+	checkSkill(id, def.Passive)
+end
+for _, faction in GameConstants.Element.Faction do
+	checkText("Element.Faction", faction)
+end
+for _, id in AwakeningCatalog.Order do
+	local def = AwakeningCatalog.ById[id]
+	checkText(id .. ".Name", def.Name)
+	checkText(id .. ".Description", def.Description)
+	checkSkill(id, def.Ultimate)
+end
+for _, id in EnemyCatalog.Order do
+	local def = EnemyCatalog.ById[id]
+	checkText(id .. ".Name", def.Name)
+	checkSkill(id, def.Basic)
+	checkSkill(id, def.Ultimate)
+	checkSkill(id, def.TelegraphSkill)
+end
+for _, id in StageCatalog.Order do
+	checkText(id .. ".Name", StageCatalog.ById[id].Name)
+end
+for _, id in TeamUpCatalog.Order do
+	local def = TeamUpCatalog.ById[id]
+	checkText(id .. ".Name", def.Name)
+	checkText(id .. ".Description", def.Description)
+end
+for _, id in PetCatalog.Order do
+	local def = PetCatalog.ById[id]
+	checkText(id .. ".Name", def.Name)
+	checkText(id .. ".Description", def.Description)
+	checkSkill(id, def.Skill)
+end
+for _, id in TitleCatalog.Order do
+	local def = TitleCatalog.ById[id]
+	checkText(id .. ".Name", def.Name)
+	checkText(id .. ".Description", def.Description)
+end
 
 print(string.format("a3a_catalogs: %d ok, %d falhas", passed, failed))
 if failed > 0 then

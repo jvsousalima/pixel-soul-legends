@@ -7,7 +7,9 @@
 	painéis e avisos.
 
 	DisplayOrder: HUD 10 < Painéis 20 < Modais 40 < Avisos 50 < Carregamento 100.
-	Todas usam ScreenInsets = CoreUISafeInsets (nada fica sob notch/barra do celular) e ResetOnSpawn = false.
+	HUD, painéis, modais e avisos usam ScreenInsets = CoreUISafeInsets (nada fica sob notch/barra do celular);
+	Scrim, modais e carregamento ficam em tela inteira (None). Todas com ResetOnSpawn = false.
+	O palco 2D (PSL_Stage, ordem 1) é do Agente 4 e roda atrás de tudo.
 ]]
 
 local Players = game:GetService("Players")

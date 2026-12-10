@@ -1,6 +1,7 @@
 --!strict
 --[[
 	EnemyCatalog.luau — Inimigos da campanha (Agente 3A).
+	Tema visual: Anime Shonen (clãs, dojos, espíritos e técnicas); ids e mecânica inalterados.
 
 	- minion_<elemento> (DPS) e brute_<elemento> (Tank): 5 elementos x 2 = 10 inimigos comuns.
 	- 10 chefes (um por capítulo), todos com Ultimate e TelegraphSkill (janela de Interrupt).
@@ -53,19 +54,19 @@ local ELEMENT_SLUG: { [Element]: string } = {
 }
 
 local MINION_NAMES: { [Element]: string } = {
-	Fire = "Slag Imp",
-	Water = "Brine Wisp",
-	Nature = "Gear Thistle",
-	Light = "Lens Drone",
-	Dark = "Shade Cogling",
+	Fire = "Ember Imp",
+	Water = "Mist Spirit",
+	Nature = "Thorn Sprite",
+	Light = "Spark Wisp",
+	Dark = "Night Wraith",
 }
 
 local BRUTE_NAMES: { [Element]: string } = {
-	Fire = "Furnace Brute",
-	Water = "Tide Hulk",
-	Nature = "Rootwork Brute",
-	Light = "Brass Sentinel",
-	Dark = "Eclipse Hulk",
+	Fire = "Blaze Ogre",
+	Water = "Tide Brute",
+	Nature = "Moss Golem",
+	Light = "Sun Statue",
+	Dark = "Eclipse Fiend",
 }
 
 local enemies: { EnemyDef } = {}
@@ -113,83 +114,83 @@ type BossSeed = {
 local bossSeeds: { BossSeed } = {
 	{
 		Id = "boss_slag_colossus",
-		Name = "Slag Colossus",
+		Name = "Crimson Shogun",
 		Element = "Fire",
-		UltimateName = "Molten Rain",
-		TelegraphName = "Furnace Collapse",
-		TelegraphDescription = "O colosso desaba sobre a equipe: interrompa com uma Ultimate!",
+		UltimateName = "Crimson Flame Rain",
+		TelegraphName = "Shogun's Final Cut",
+		TelegraphDescription = "O shogun ergue a lâmina carmesim para o corte final: interrompa com uma Ultimate!",
 	},
 	{
 		Id = "boss_brineglass_leviathan",
-		Name = "Brineglass Leviathan",
+		Name = "Azure Sea Dragon",
 		Element = "Water",
-		UltimateName = "Glass Tide",
-		TelegraphName = "Crushing Depths",
-		TelegraphDescription = "A onda de vidro se ergue: interrompa com uma Ultimate!",
+		UltimateName = "Crystal Wave",
+		TelegraphName = "Crushing Deep",
+		TelegraphDescription = "O dragão do mar azul ergue uma onda de cristal: interrompa com uma Ultimate!",
 	},
 	{
 		Id = "boss_rootwork_behemoth",
-		Name = "Rootwork Behemoth",
+		Name = "Elder Treant",
 		Element = "Nature",
-		UltimateName = "Thorn Volley",
-		TelegraphName = "Overgrown Slam",
-		TelegraphDescription = "Raízes de ferro se enrolam para esmagar: interrompa com uma Ultimate!",
+		UltimateName = "Thorn Barrage",
+		TelegraphName = "Rooted Smash",
+		TelegraphDescription = "As raízes do ancião se enrolam para esmagar: interrompa com uma Ultimate!",
 	},
 	{
 		Id = "boss_gilded_orrery_titan",
-		Name = "Gilded Orrery Titan",
+		Name = "Golden Colossus",
 		Element = "Light",
-		UltimateName = "Orbit Sweep",
-		TelegraphName = "Solar Alignment",
-		TelegraphDescription = "Os anéis se alinham para disparar: interrompa com uma Ultimate!",
+		UltimateName = "Halo Sweep",
+		TelegraphName = "Sunbreak Judgement",
+		TelegraphDescription = "O colosso dourado concentra a luz do sol para o julgamento: interrompa com uma Ultimate!",
 	},
 	{
 		Id = "boss_hourless_warden",
-		Name = "Hourless Warden",
+		Name = "Eclipse Warlord",
 		Element = "Dark",
-		UltimateName = "Dead Hour",
-		TelegraphName = "Final Toll",
-		TelegraphDescription = "O sino derradeiro começa a soar: interrompa com uma Ultimate!",
+		UltimateName = "Dead Moon",
+		TelegraphName = "Eclipse Execution",
+		TelegraphDescription = "O senhor da guerra do eclipse prepara a execução: interrompa com uma Ultimate!",
 	},
 	{
 		Id = "boss_magma_pendulum",
-		Name = "Magma Pendulum",
+		Name = "Volcano Tyrant",
 		Element = "Fire",
-		UltimateName = "Lava Swing",
-		TelegraphName = "Molten Arc",
-		TelegraphDescription = "O pêndulo de magma recua para um arco devastador: interrompa com uma Ultimate!",
+		UltimateName = "Lava Smash",
+		TelegraphName = "Eruption Arc",
+		TelegraphDescription = "O tirano do vulcão recua para um arco de erupção devastador: interrompa com uma Ultimate!",
 	},
 	{
 		Id = "boss_drowned_astrolabe",
-		Name = "Drowned Astrolabe",
+		Name = "Sunken Admiral",
 		Element = "Water",
-		UltimateName = "Whirlpool Orbit",
-		TelegraphName = "Sunken Constellation",
-		TelegraphDescription = "O astrolábio afogado gira rumo ao colapso: interrompa com uma Ultimate!",
+		UltimateName = "Whirlpool Slash",
+		TelegraphName = "Deep Sea Verdict",
+		TelegraphDescription = "O almirante naufragado gira rumo ao veredito das profundezas: interrompa com uma Ultimate!",
 	},
 	{
 		Id = "boss_verdigris_wyrm",
-		Name = "Verdigris Wyrm",
+		Name = "Jade Wyrm",
 		Element = "Nature",
-		UltimateName = "Rust Spores",
-		TelegraphName = "Coiling Crush",
-		TelegraphDescription = "A serpente de cobre se enrola para esmagar: interrompa com uma Ultimate!",
+		UltimateName = "Venom Spores",
+		TelegraphName = "Coil Crush",
+		TelegraphDescription = "A serpente de jade se enrola para esmagar: interrompa com uma Ultimate!",
 	},
 	{
 		Id = "boss_meridian_seraph",
-		Name = "Meridian Seraph",
+		Name = "Radiant Seraph",
 		Element = "Light",
-		UltimateName = "Noon Lance",
-		TelegraphName = "Zenith Verdict",
-		TelegraphDescription = "O serafim ergue a lança do meio-dia: interrompa com uma Ultimate!",
+		UltimateName = "Zenith Lance",
+		TelegraphName = "Heaven's Gate",
+		TelegraphDescription = "O serafim radiante ergue a lança do zênite: interrompa com uma Ultimate!",
 	},
 	{
 		Id = "boss_eternal_escapement",
-		Name = "Eternal Escapement",
+		Name = "Eternal Night Emperor",
 		Element = "Dark",
-		UltimateName = "Tick Without Tock",
-		TelegraphName = "Last Second",
-		TelegraphDescription = "O mecanismo eterno contém o último segundo: interrompa com uma Ultimate!",
+		UltimateName = "Silent Moon",
+		TelegraphName = "Endless Dusk",
+		TelegraphDescription = "O imperador da noite eterna contém o último crepúsculo: interrompa com uma Ultimate!",
 	},
 }
 
