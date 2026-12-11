@@ -10,6 +10,11 @@ local RunService = game:GetService("RunService")
 
 local DataService = require("@game/ServerScriptService/Server/Core/DataService")
 local MonetizationService = require("@game/ServerScriptService/Server/Core/MonetizationService")
+local EconomyService = require("@game/ServerScriptService/Server/Core/EconomyService")
+local AntiAbuseService = require("@game/ServerScriptService/Server/Core/AntiAbuseService")
+local PlayerLockService = require("@game/ServerScriptService/Server/Core/PlayerLockService")
+local PrivateServerService = require("@game/ServerScriptService/Server/Core/PrivateServerService")
+local CombatEngine = require("@game/ServerScriptService/Server/Systems/CombatEngine")
 
 assert(RunService:IsStudio(), "harness de teste fora do Studio")
 
@@ -17,6 +22,23 @@ local remote = Instance.new("RemoteFunction")
 remote.Name = "PSLLiveTest"
 
 local actions: { [string]: (player: Player, argument: any) -> any } = {
+	-- Teste com 2 clientes (Test > Clients and Servers): estado de isolamento visto pelo servidor.
+	TwoPlayerProbe = function(player)
+		local profile = DataService.GetProfile(player)
+		return {
+			UserId = player.UserId,
+			PlayersInServer = #game:GetService("Players"):GetPlayers(),
+			FriendsInServer = EconomyService.GetFriendsInServer(player),
+			FriendBonus = EconomyService.GetFriendBonus(player),
+			BattleId = CombatEngine.GetBattleId(player),
+			ActiveBattles = CombatEngine.GetActiveCount(),
+			Locked = PlayerLockService.IsLocked(player),
+			RiskScore = AntiAbuseService.GetRiskScore(player),
+			IsPrivateServer = PrivateServerService.IsPrivateServer(),
+			Gold = if profile ~= nil then profile.Currencies.Gold else -1,
+			HighestStageCleared = if profile ~= nil then profile.Account.HighestStageCleared else -1,
+		}
+	end,
 	Snapshot = function(player)
 		return DataService.GetProfile(player)
 	end,

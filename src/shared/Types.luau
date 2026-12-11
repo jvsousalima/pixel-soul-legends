@@ -213,7 +213,7 @@ export type DuoUltimateDef = {
 	Name: string,
 	Description: string,
 	HeroIds: { string }, -- exatamente 2 HeroIds distintos (forma despertada conta como o herói base)
-	PowerMultiplier: number, -- por golpe; já inclui GameConstants.Duo.PowerBonus sobre a soma das duas Ultimates
+	PowerMultiplier: number, -- por golpe = soma das duas Ultimates x PowerBonus / 2 (total de 2 golpes = 1.35x a soma)
 	HealMultiplier: number, -- multiplicador de cura sobre o ATK de cada parceiro (0 se não cura)
 	Target: TargetRule,
 	Effects: { StatusApplication }, -- status extra aplicado além dos efeitos das Ultimates

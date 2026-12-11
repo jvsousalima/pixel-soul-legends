@@ -30,7 +30,7 @@ local MINION_STATS: StatBlock =
 local BRUTE_STATS: StatBlock =
 	{ Attack = 11, Defense = 14, MaxHp = 130, Speed = 85, CritChance = 0.05, CritDamage = 0.5 }
 local BOSS_STATS: StatBlock =
-	{ Attack = 20, Defense = 14, MaxHp = 650, Speed = 90, CritChance = 0.08, CritDamage = 0.5 }
+	{ Attack = 20, Defense = 14, MaxHp = 1300, Speed = 90, CritChance = 0.08, CritDamage = 0.5 }
 
 local function copy(stats: StatBlock): StatBlock
 	return CombatMath.CopyStats(stats)

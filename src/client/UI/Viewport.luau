@@ -90,7 +90,8 @@ end
 
 -- Cria o Root escalado dentro de uma ScreenGui.
 -- A conexão de medida pertence ao módulo (vive tanto quanto a UI), por isso não usa Trove.
-function Viewport.BindRoot(gui: ScreenGui, name: string): Frame
+-- measure = false: a ScreenGui não define a escala (a HUD tem insets diferentes das demais).
+function Viewport.BindRoot(gui: ScreenGui, name: string, measure: boolean?): Frame
 	local root = Instance.new("Frame")
 	root.Name = name
 	root.BackgroundTransparency = 1
@@ -103,9 +104,11 @@ function Viewport.BindRoot(gui: ScreenGui, name: string): Frame
 	root.Parent = gui
 	table.insert(roots, { Root = root, UiScale = uiScale })
 
-	gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
-		recompute(gui)
-	end)
+	if measure ~= false then
+		gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+			recompute(gui)
+		end)
+	end
 	if not inputBound then
 		inputBound = true
 		UserInputService:GetPropertyChangedSignal("PreferredInput"):Connect(function()
@@ -113,7 +116,9 @@ function Viewport.BindRoot(gui: ScreenGui, name: string): Frame
 			inputChanged:Fire()
 		end)
 	end
-	recompute(gui)
+	if measure ~= false then
+		recompute(gui)
+	end
 	applyRoots()
 	return root
 end

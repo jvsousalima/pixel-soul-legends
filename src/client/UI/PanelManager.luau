@@ -265,6 +265,11 @@ function PanelManager.Init(root: Frame, scrimRoot: Frame)
 		Truncate = true,
 		Color = Theme.Color.Ink,
 	})
+	-- Texto de tinta sobre a faixa dourada: o contorno de tinta do Label "Title" o transformava num borrão.
+	local titleStroke = (titleLabel :: TextLabel):FindFirstChildOfClass("UIStroke")
+	if titleStroke ~= nil then
+		titleStroke:Destroy()
+	end
 	backButton = PixelComponents.PixelButton(header, {
 		Text = "Voltar",
 		Variant = "Ghost",

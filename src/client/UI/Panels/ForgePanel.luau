@@ -1,17 +1,21 @@
 --!strict
 --[[
-	ForgePanel.luau — Nível, fusão de cópias e Awakening (Agente 5).
+	ForgePanel.luau — BAG: coleção, evolução e itens (Agente 5).
 
-	Esquerda: coleção filtrável. Direita: a unidade escolhida, com custos calculados pelo CombatMath
-	(os mesmos do servidor, só para exibir) e requisitos marcados. Gear e Crest são da Etapa 2 e não
-	aparecem aqui. Toda ação vai ao servidor; o saldo e o nível mudam pelo ProfilePatch.
+	Topo: abas TUDO / HERÓIS / PETS / MOEDAS & ITENS / GEAR & CRESTS com contadores. Duas colunas (~60% / ~40%):
+	  Esquerda: busca por nome + pills de filtro/ordenação + grade de tiles quadrados (UnitBrowser), ou os
+	            tiles de moedas/itens, ou o estado "Em breve" do Gear.
+	  Direita:  inspetor visual (UnitInspector) com atributos, evolução em barras de progresso e botões grandes:
+	            UPAR (+1), UPAR (+MAX), DESPERTAR, EQUIPAR/REMOVER, TRAVAR e VENDER.
+
+	Custos e requisitos vêm dos mesmos catálogos/CombatMath de antes (só para exibir); toda ação chama os
+	requests que já existem e o servidor valida. Saldo, nível e time mudam pelo ProfilePatch.
 ]]
 
 local Types = require("@game/ReplicatedStorage/Shared/Types")
 local GameConstants = require("@game/ReplicatedStorage/Shared/Constants/GameConstants")
 local CombatMath = require("@game/ReplicatedStorage/Shared/Modules/CombatMath")
 local HeroCatalog = require("@game/ReplicatedStorage/Shared/Constants/HeroCatalog")
-local PetCatalog = require("@game/ReplicatedStorage/Shared/Constants/PetCatalog")
 local AwakeningCatalog = require("@game/ReplicatedStorage/Shared/Constants/AwakeningCatalog")
 local Trove = require("@game/ReplicatedStorage/Shared/Modules/Trove")
 local ClientTypes = require("../../ClientTypes")
@@ -21,15 +25,43 @@ local PixelComponents = require("../PixelComponents")
 local PanelBase = require("../PanelBase")
 local Requests = require("../Requests")
 local UnitBrowser = require("../UnitBrowser")
-local UnitInfo = require("../UnitInfo")
+local UnitGrid = require("../UnitGrid")
+local UnitTile = require("../UnitTile")
+local UnitInspector = require("../UnitInspector")
+local UnitActions = require("../UnitActions")
+local BagLogic = require("../BagLogic")
 local Format = require("../Format")
-local Lookup = require("../Lookup")
 local PanelHints = require("../PanelHints")
 local Theme = require("../Theme")
+local Viewport = require("../Viewport")
+
+type TabId = BagLogic.TabId
 
 local New = PixelComponents.New
 local Color = Theme.Color
 local TextSize = Theme.TextSize
+
+local TAB_ORDER: { TabId } = BagLogic.TabOrder :: any
+local TAB_HEIGHT = 46
+local TAB_GAP = 6
+local COLUMN_GAP = 12
+local LEFT_FRACTION = 0.6
+local LEFT_FRACTION_COMPACT = 0.5
+local ACTION_HEIGHT = 64
+local ACTION_HEIGHT_COMPACT = 52
+local ROW_HEIGHT = 56
+local ROW_HEIGHT_COMPACT = 52
+
+-- Largura relativa de cada aba (os textos têm tamanhos diferentes).
+local TAB_WEIGHTS: { [string]: number } = { All = 0.17, Hero = 0.2, Pet = 0.17, Items = 0.25, Gear = 0.21 }
+local TAB_WEIGHTS_COMPACT: { [string]: number } = { All = 0.2, Hero = 0.26, Pet = 0.2, Items = 0.2, Gear = 0.14 }
+
+local ITEM_ACCENTS: { [string]: Color3 } = {
+	Gold = Color3.fromHex("#F0CE7C"),
+	BoundGems = Color3.fromHex("#5DE0D0"),
+	PremiumGems = Color3.fromHex("#FF8A5C"),
+	Titles = Color3.fromHex("#C8963E"),
+}
 
 local base: PanelBase.Handle? = nil
 local openHook: (() -> ())? = nil
@@ -38,242 +70,363 @@ local function gold(): number
 	return StateController.GetProfile().Currencies.Gold
 end
 
-local function requirement(ok: boolean, text: string): UnitInfo.Line
-	return {
-		Text = (if ok then "OK - " else "FALTA - ") .. text,
-		Kind = "Body",
-		Color = if ok then Color.TealHi else Color.EmberHi,
-	}
+local function wallet(): { [string]: number }
+	return StateController.GetProfile().Currencies :: any
 end
 
--- Maior quantidade (até o limite por pedido) que o ouro atual paga.
-local function affordableLevels(costOf: (levels: number) -> number, room: number): number
-	local best = 0
-	for levels = 1, math.min(room, GameConstants.Progression.MaxLevelsPerRequest) do
-		if costOf(levels) <= gold() then
-			best = levels
-		else
-			break
+local function titlesOwned(): number
+	local count = 0
+	for _, owned in StateController.GetProfile().Titles.Owned do
+		if owned then
+			count += 1
 		end
 	end
-	return best
+	return count
 end
 
-local function statDelta(before: Types.StatBlock, after: Types.StatBlock): string
-	return `ATQ {Format.Number(before.Attack)} > {Format.Number(after.Attack)}  DEF {Format.Number(before.Defense)} > {Format.Number(
-		after.Defense
-	)}` .. `  VIDA {Format.Number(before.MaxHp)} > {Format.Number(after.MaxHp)}`
-end
-
-local function costText(costs: { Types.CurrencyCost }): (string, boolean)
-	local parts: { string } = {}
-	local affordable = true
-	local currencies: { [string]: number } = StateController.GetProfile().Currencies :: any
-	for _, cost in costs do
-		table.insert(parts, `{Format.Number(cost.Amount)} {Theme.CurrencyName[cost.Currency] or cost.Currency}`)
-		if (currencies[cost.Currency] or 0) < cost.Amount then
-			affordable = false
-		end
+local function itemAmount(id: string): number
+	if id == "Titles" then
+		return titlesOwned()
 	end
-	return table.concat(parts, ", "), affordable
+	return wallet()[id] or 0
 end
 
 local function mount(content: GuiObject, trove: Trove.Trove)
+	local tab: TabId = "All"
 	local selectedUid: string? = nil
-	local kind: UnitBrowser.Kind = "Hero"
+	local selectedItem = "Gold"
 	local browser: UnitBrowser.Handle? = nil
+	local itemGrid: UnitGrid.GridHandle? = nil
+	local redraw: () -> () = function() end
 
 	local root: Frame = New("Frame", {
-		Name = "Forge",
+		Name = "Bag",
 		BackgroundTransparency = 1,
 		Size = UDim2.fromScale(1, 1),
 	}, content)
-	local left: Frame = New("Frame", {
-		Name = "Left",
-		BackgroundTransparency = 1,
-		Size = UDim2.new(0, 520, 1, 0),
-	}, root)
-	local right: Frame = New("Frame", {
-		Name = "Right",
-		BackgroundTransparency = 1,
-		Position = UDim2.fromOffset(532, 0),
-		Size = UDim2.new(1, -532, 1, 0),
-	}, root)
 	New("UIListLayout", {
 		FillDirection = Enum.FillDirection.Vertical,
 		Padding = UDim.new(0, 8),
 		SortOrder = Enum.SortOrder.LayoutOrder,
-	}, left)
-	local detail = PixelComponents.ScrollArea(right, { Name = "Detail", Gap = 8 })
+	}, root)
 
-	local redraw: () -> () = function() end
-
-	local tabs = PixelComponents.Tabs(left, {
-		Tabs = { { Id = "Hero", Text = "Heróis" }, { Id = "Pet", Text = "Pets" } },
-		Initial = "Hero",
-		Size = UDim2.new(1, 0, 0, 48),
+	-- Abas: ativa dourada (texto escuro), inativas índigo escuro.
+	local tabRow: Frame = New("Frame", {
+		Name = "Tabs",
+		BackgroundTransparency = 1,
+		Size = UDim2.new(1, 0, 0, math.max(TAB_HEIGHT, Viewport.MinTouch())),
 		LayoutOrder = 1,
-		OnSelect = function(id: string)
-			kind = if id == "Pet" then "Pet" else "Hero"
-			selectedUid = nil
-			local current = browser
-			if current ~= nil then
-				current:SetKind(kind)
-			end
-			redraw()
-		end,
-	})
-	tabs.Root.Name = "KindTabs"
+		ZIndex = 20,
+	}, root)
+	New("UIListLayout", {
+		FillDirection = Enum.FillDirection.Horizontal,
+		Padding = UDim.new(0, TAB_GAP),
+		SortOrder = Enum.SortOrder.LayoutOrder,
+	}, tabRow)
+	local tabButtons: { [string]: PixelComponents.ButtonHandle } = {}
+	local selectTab: (id: TabId) -> ()
+	for index, rawId in TAB_ORDER do
+		local id: TabId = rawId :: any
+		local weight = (if Viewport.IsCompact() then TAB_WEIGHTS_COMPACT else TAB_WEIGHTS)[id] or 0.2
+		tabButtons[id] = PixelComponents.PixelButton(tabRow, {
+			Text = BagLogic.TabLabel(id, { All = 0, Hero = 0, Pet = 0 }, Viewport.IsCompact()),
+			Variant = if id == tab then "Primary" else "Ghost",
+			Name = "Tab_" .. id,
+			Size = UDim2.new(weight, -TAB_GAP * (#TAB_ORDER - 1) / #TAB_ORDER, 1, 0),
+			LayoutOrder = index,
+			TextSize = TextSize.Small,
+			MinHeight = TAB_HEIGHT,
+			Silent = true,
+			OnClick = function()
+				selectTab(id)
+			end,
+		})
+		tabButtons[id].Label.TextWrapped = false
+	end
 
-	browser = UnitBrowser.new(left, trove, {
-		Kind = "Hero",
-		Flex = true,
+	local columns: Frame = New("Frame", {
+		Name = "Columns",
+		BackgroundTransparency = 1,
+		Size = UDim2.fromScale(1, 0),
 		LayoutOrder = 2,
-		PageSize = 12,
+		ClipsDescendants = true,
+	}, root)
+	New("UIFlexItem", { FlexMode = Enum.UIFlexMode.Fill }, columns)
+	local left: Frame = New("Frame", {
+		Name = "Left",
+		BackgroundTransparency = 1,
+		Size = UDim2.new(LEFT_FRACTION, -COLUMN_GAP / 2, 1, 0),
+	}, columns)
+	local right: Frame = New("Frame", {
+		Name = "Right",
+		BackgroundTransparency = 1,
+		AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.fromScale(1, 0),
+		Size = UDim2.new(1 - LEFT_FRACTION, -COLUMN_GAP / 2, 1, 0),
+	}, columns)
+
+	local function applyColumns()
+		local fraction = if Viewport.IsCompact() then LEFT_FRACTION_COMPACT else LEFT_FRACTION
+		left.Size = UDim2.new(fraction, -COLUMN_GAP / 2, 1, 0)
+		right.Size = UDim2.new(1 - fraction, -COLUMN_GAP / 2, 1, 0)
+	end
+	applyColumns()
+
+	local currentInspector = UnitInspector.new(right, trove)
+
+	-- Esquerda (unidades): busca + pills + grade.
+	local unitHost: Frame = New("Frame", {
+		Name = "Units",
+		BackgroundTransparency = 1,
+		Size = UDim2.fromScale(1, 1),
+	}, left)
+	New("UIListLayout", {
+		FillDirection = Enum.FillDirection.Vertical,
+		SortOrder = Enum.SortOrder.LayoutOrder,
+	}, unitHost)
+	local currentBrowser = UnitBrowser.new(unitHost, trove, {
+		Kind = "All",
+		Flex = true,
 		SelectedUid = function()
 			return selectedUid
 		end,
 		OnSelect = function(entry: UnitBrowser.Entry)
 			selectedUid = entry.Uid
+			local handle = browser
+			if handle ~= nil then
+				handle:SetSelected(entry.Uid)
+			end
 			redraw()
 		end,
 	})
+	browser = currentBrowser
 
-	local function clearDetail()
-		for _, child in detail.Scroll:GetChildren() do
-			if child:IsA("GuiObject") then
-				child:Destroy()
-			end
-		end
-	end
-
-	local order = 0
-	local function addLabel(text: string, kindName: PixelComponents.LabelKind, color: Color3?)
-		order += 1
-		PixelComponents.Label(detail.Scroll, text, kindName, {
-			Wrap = true,
-			LayoutOrder = order,
-			Color = color,
-			TextSize = TextSize.Small,
-		})
-	end
-	local function addLines(lines: { UnitInfo.Line })
-		for _, line in lines do
-			order += 1
-			PixelComponents.Label(detail.Scroll, line.Text, line.Kind, {
-				Wrap = true,
-				LayoutOrder = order,
-				Color = line.Color,
-				TextSize = TextSize.Small,
+	-- Esquerda (moedas e itens).
+	local itemHost: Frame = New("Frame", {
+		Name = "Items",
+		BackgroundTransparency = 1,
+		Size = UDim2.fromScale(1, 1),
+		Visible = false,
+	}, left)
+	local itemTiles: { [string]: UnitTile.TileHandle } = {}
+	itemGrid = UnitGrid.new(itemHost, {
+		MinCell = 130,
+		MaxColumns = 4,
+		Rows = 3,
+		Render = function(item: any, holder: Frame, tileTrove: Trove.Trove)
+			local info = item :: BagLogic.ItemInfo
+			local tile = UnitTile.new(holder, {
+				Kind = "Item",
+				IconKey = info.IconKey,
+				Rarity = "Common",
+				RarityRank = 1,
+				Accent = ITEM_ACCENTS[info.Id],
+				Caption = Format.Number(itemAmount(info.Id)),
+				Selected = selectedItem == info.Id,
+				Name = "Item_" .. info.Id,
+				OnClick = function()
+					selectedItem = info.Id
+					for id, handle in itemTiles do
+						handle:SetSelected(id == info.Id)
+					end
+					redraw()
+				end,
 			})
-		end
-	end
-	local function buttonRow(): Frame
-		order += 1
+			itemTiles[info.Id] = tile
+			tileTrove:Add(function()
+				itemTiles[info.Id] = nil
+				tile:Destroy()
+			end)
+		end,
+	})
+
+	-- Esquerda (Gear e Crests: Etapa 2).
+	local gearHost: Frame = New("Frame", {
+		Name = "Gear",
+		BackgroundTransparency = 1,
+		Size = UDim2.fromScale(1, 1),
+		Visible = false,
+	}, left)
+	PixelComponents.EmptyState(gearHost, BagLogic.GearSoonText, "Forge").Position = UDim2.fromScale(0, 0.25)
+
+	-- ------------------------------------------------------------------
+	-- Rodapé do inspetor
+	-- ------------------------------------------------------------------
+
+	local function footerRow(height: number, order: number): Frame
 		local row: Frame = New("Frame", {
+			Name = "Row" .. order,
 			BackgroundTransparency = 1,
-			Size = UDim2.new(1, 0, 0, 56),
+			Size = UDim2.new(1, 0, 0, math.max(height, Viewport.MinTouch())),
 			LayoutOrder = order,
-		}, detail.Scroll)
+		}, currentInspector.Footer)
 		New("UIListLayout", {
 			FillDirection = Enum.FillDirection.Horizontal,
-			Padding = UDim.new(0, 8),
+			Padding = UDim.new(0, 6),
 			SortOrder = Enum.SortOrder.LayoutOrder,
 			VerticalAlignment = Enum.VerticalAlignment.Center,
 		}, row)
 		return row
 	end
 
-	local function levelButtons(
+	local function halfWidth(): UDim2
+		return UDim2.new(0.5, -3, 1, 0)
+	end
+
+	local function thirdWidth(): UDim2
+		return UDim2.new(1 / 3, -4, 1, 0)
+	end
+
+	-- Texto do botão de upar: completo no PC, curto no celular ("+1 (40)") para o custo nunca ser cortado.
+	local function upgradeText(levels: string, cost: number): string
+		if Viewport.IsCompact() then
+			return `{levels} ({Format.Number(cost)})`
+		end
+		return `UPAR ({levels})\n{Format.Number(cost)} ouro`
+	end
+
+	-- UPAR (+1) e UPAR (+MAX) lado a lado, com o custo em ouro no botão.
+	local function addUpgradeRow(
 		uid: string,
 		level: number,
 		maxLevel: number,
 		costOf: (levels: number) -> number,
 		send: (uid: string, levels: number) -> Types.Response<any>
 	)
-		local room = maxLevel - level
-		if room <= 0 then
-			addLabel("Nível máximo atingido.", "Muted", nil)
+		local plan =
+			BagLogic.UpgradePlan(level, maxLevel, gold(), costOf, GameConstants.Progression.MaxLevelsPerRequest)
+		local row = footerRow(if Viewport.IsCompact() then ACTION_HEIGHT_COMPACT else ACTION_HEIGHT, 1)
+		if plan.Room <= 0 then
+			local maxed = PixelComponents.PixelButton(row, {
+				Text = "NÍVEL MÁXIMO",
+				Variant = "Ghost",
+				Size = UDim2.fromScale(1, 1),
+				TextSize = TextSize.Small,
+			})
+			maxed:SetEnabled(false)
 			return
 		end
-		local row = buttonRow()
-		local choices: { number } = { 1, 5, 10 }
-		for index, count in choices do
-			local fit = math.min(count, room)
-			local cost = costOf(fit)
-			local button: PixelComponents.ButtonHandle
-			button = PixelComponents.PixelButton(row, {
-				Text = `+{count}\n{Format.Number(cost)}`,
-				Variant = "Secondary",
-				Size = UDim2.fromOffset(116, 56),
-				LayoutOrder = index,
-				OnClick = function()
-					Requests.Run(button, function()
-						return send(uid, fit)
-					end, nil, nil)
-				end,
-			})
-			button:SetEnabled(cost <= gold())
-		end
-		local best = affordableLevels(costOf, room)
-		local maxButton: PixelComponents.ButtonHandle
-		maxButton = PixelComponents.PixelButton(row, {
-			Text = if best > 0 then `Máx +{best}\n{Format.Number(costOf(best))}` else "Máx\nsem ouro",
-			Variant = "Primary",
-			Size = UDim2.fromOffset(132, 56),
-			LayoutOrder = 4,
+		local one: PixelComponents.ButtonHandle
+		one = PixelComponents.PixelButton(row, {
+			Text = upgradeText("+1", plan.OneCost),
+			Variant = "Secondary",
+			Size = halfWidth(),
+			LayoutOrder = 1,
+			TextSize = TextSize.Small,
 			OnClick = function()
-				Requests.Run(maxButton, function()
-					return send(uid, best)
+				Requests.Run(one, function()
+					return send(uid, 1)
 				end, nil, nil)
 			end,
 		})
-		maxButton:SetEnabled(best > 0)
+		one:SetEnabled(plan.CanOne)
+		local many: PixelComponents.ButtonHandle
+		many = PixelComponents.PixelButton(row, {
+			Text = upgradeText(if plan.CanMax then `+{plan.MaxLevels}` else "+MAX", plan.MaxCost),
+			Variant = "Primary",
+			Size = halfWidth(),
+			LayoutOrder = 2,
+			TextSize = TextSize.Small,
+			OnClick = function()
+				Requests.Run(many, function()
+					return send(uid, plan.MaxLevels)
+				end, nil, nil)
+			end,
+		})
+		many:SetEnabled(plan.CanMax)
 	end
 
-	local function drawHero(instance: Types.HeroInstance)
-		local def = HeroCatalog.ById[instance.HeroId]
-		if def == nil then
-			return
-		end
-		addLabel(def.Name, "Title", Lookup.RarityColor(def.Rarity))
-		addLines(UnitInfo.Hero(instance))
-		addLabel(`Ouro: {Format.Number(gold())}`, "Number", Color.BrassHi)
-		local maxLevel = CombatMath.MaxHeroLevel(instance.Awakened)
-		levelButtons(instance.Uid, instance.Level, maxLevel, function(levels: number): number
-			return CombatMath.HeroLevelGoldCostRange(instance.Level, levels)
-		end, function(uid: string, levels: number): Types.Response<any>
-			return NetworkClient.LevelUpHero(uid, levels)
-		end)
+	-- EQUIPAR/REMOVER, TRAVAR/DESTRAVAR e VENDER (confirmação só na venda).
+	local function addManageRow(entry: UnitBrowser.Entry, order: number)
+		local row = footerRow((if Viewport.IsCompact() then ROW_HEIGHT_COMPACT else ROW_HEIGHT) - 4, order)
+		local equipped = UnitActions.IsEquipped(entry)
+		local equip: PixelComponents.ButtonHandle
+		equip = PixelComponents.PixelButton(row, {
+			Text = if equipped then "REMOVER" else "EQUIPAR",
+			Variant = if equipped then "Ghost" else "Secondary",
+			Size = thirdWidth(),
+			LayoutOrder = 1,
+			TextSize = TextSize.Small,
+			OnClick = function()
+				UnitActions.ToggleEquip(entry, nil, equip)
+			end,
+		})
+		local lock: PixelComponents.ButtonHandle
+		lock = PixelComponents.PixelButton(row, {
+			Text = if entry.Locked then "DESTRAVAR" else "TRAVAR",
+			Variant = "Ghost",
+			Size = thirdWidth(),
+			LayoutOrder = 2,
+			TextSize = TextSize.Small,
+			OnClick = function()
+				UnitActions.ToggleLock(entry, lock)
+			end,
+		})
+		PixelComponents.PixelButton(row, {
+			Text = `VENDER\n+{Format.Number(UnitActions.SellGold(entry))}`,
+			Variant = "Danger",
+			Size = thirdWidth(),
+			LayoutOrder = 3,
+			TextSize = TextSize.Small,
+			OnClick = function()
+				UnitActions.Sell(entry, nil)
+			end,
+		})
+	end
 
-		local awakening = if def.AwakeningId ~= nil then AwakeningCatalog.ById[def.AwakeningId] else nil
-		if awakening == nil then
-			addLabel("Este herói não possui Awakening.", "Muted", nil)
+	-- ------------------------------------------------------------------
+	-- Evolução / Awakening (barras de progresso no inspetor + botão no rodapé)
+	-- ------------------------------------------------------------------
+
+	local function costNames(currency: string): string
+		return Theme.CurrencyName[currency] or currency
+	end
+
+	local function addAwakening(instance: Types.HeroInstance, entry: UnitBrowser.Entry)
+		local def = HeroCatalog.ById[instance.HeroId]
+		local extra = currentInspector.Extra
+		PixelComponents.Label(extra, "EVOLUÇÃO", "Title", {
+			Size = UDim2.new(1, 0, 0, 28),
+			TextSize = TextSize.Small,
+			Color = Color.BrassHi,
+			LayoutOrder = 1,
+		})
+		local awakening = if def ~= nil and def.AwakeningId ~= nil then AwakeningCatalog.ById[def.AwakeningId] else nil
+		if def == nil or awakening == nil then
+			PixelComponents.Label(extra, "Este herói não possui Awakening.", "Muted", {
+				Size = UDim2.new(1, 0, 0, 28),
+				TextSize = TextSize.Small,
+				LayoutOrder = 2,
+			})
 			return
 		end
 		if instance.Awakened then
-			addLabel(`Despertado: {awakening.Name}`, "Body", Color.BrassHi)
+			PixelComponents.Label(extra, `Despertado: {awakening.Name}`, "Body", {
+				Size = UDim2.new(1, 0, 0, 30),
+				TextSize = TextSize.Small,
+				Color = Color.BrassHi,
+				LayoutOrder = 2,
+			})
 			return
 		end
-
-		addLabel(`Awakening: {awakening.Name}`, "Title", nil)
-		addLabel(awakening.Description, "Muted", nil)
-		local before = CombatMath.HeroStatsAt(def, instance.Level, instance.Duplicates, nil)
-		local after = CombatMath.HeroStatsAt(def, instance.Level, instance.Duplicates, awakening)
-		addLabel("Antes > depois:", "Body", nil)
-		addLabel(statDelta(before, after), "Number", Color.TealHi)
-		if awakening.Ultimate ~= nil then
-			addLabel(`Nova Ultimate: {awakening.Ultimate.Name}. {awakening.Ultimate.Description}`, "Muted", nil)
+		local progress = BagLogic.AwakeningProgress(
+			instance.Level,
+			awakening.RequiredLevel,
+			instance.Duplicates,
+			awakening.RequiredDuplicates,
+			awakening.Costs :: any,
+			wallet(),
+			costNames
+		)
+		for index, item in progress.Items do
+			UnitInspector.ProgressRow(
+				extra,
+				item.Label,
+				item.Ratio,
+				`{Format.Number(item.Current)}/{Format.Number(item.Required)}`,
+				index + 1
+			)
 		end
-
-		local levelOk = instance.Level >= awakening.RequiredLevel
-		local dupOk = instance.Duplicates >= awakening.RequiredDuplicates
-		local costString, costOk = costText(awakening.Costs)
-		addLines({
-			requirement(levelOk, `Nível {awakening.RequiredLevel} (atual {instance.Level})`),
-			requirement(dupOk, `Cópias fundidas {instance.Duplicates}/{awakening.RequiredDuplicates}`),
-			requirement(costOk, `Custo: {costString}`),
-		})
 
 		-- Fusão: só cópias soltas do mesmo herói (sem trava, fora do time, sem progresso).
 		local profile = StateController.GetProfile()
@@ -296,14 +449,19 @@ local function mount(content: GuiObject, trove: Trove.Trove)
 		end
 		table.sort(materials)
 		local needed = awakening.RequiredDuplicates - instance.Duplicates
-		local usable = math.min(#materials, needed, GameConstants.Progression.MaxMergeMaterials)
-		local row = buttonRow()
-		local mergeButton: PixelComponents.ButtonHandle
-		mergeButton = PixelComponents.PixelButton(row, {
-			Text = if usable > 0 then `Fundir {usable} cópia(s)` else "Sem cópias livres",
+		local usable = math.min(#materials, math.max(0, needed), GameConstants.Progression.MaxMergeMaterials)
+		local mergeHolder: Frame = New("Frame", {
+			Name = "MergeRow",
+			BackgroundTransparency = 1,
+			Size = UDim2.new(1, 0, 0, 52),
+			LayoutOrder = 20,
+		}, extra)
+		local merge: PixelComponents.ButtonHandle
+		merge = PixelComponents.PixelButton(mergeHolder, {
+			Text = if usable > 0 then `FUNDIR {usable} CÓPIA(S) LIVRE(S)` else "SEM CÓPIAS LIVRES PARA FUNDIR",
 			Variant = "Secondary",
-			Size = UDim2.fromOffset(240, 56),
-			LayoutOrder = 1,
+			Size = UDim2.fromScale(1, 1),
+			TextSize = TextSize.Small,
 			OnClick = function()
 				local picked: { string } = {}
 				for index = 1, usable do
@@ -315,82 +473,211 @@ local function mount(content: GuiObject, trove: Trove.Trove)
 					ConfirmText = "Fundir",
 					Danger = true,
 					OnConfirm = function()
-						Requests.Run(mergeButton, function()
+						Requests.Run(merge, function()
 							return NetworkClient.MergeDuplicates(instance.Uid, picked)
 						end, nil, nil)
 					end,
 				})
 			end,
 		})
-		mergeButton:SetEnabled(usable > 0)
-		local awakenButton: PixelComponents.ButtonHandle
-		awakenButton = PixelComponents.PixelButton(row, {
-			Text = "Despertar",
-			Variant = "Primary",
-			Size = UDim2.fromOffset(180, 56),
-			LayoutOrder = 2,
-			OnClick = function()
-				Requests.Run(awakenButton, function()
-					return NetworkClient.AwakenHero(instance.Uid)
-				end, nil, nil)
-			end,
-		})
-		awakenButton:SetEnabled(levelOk and dupOk and costOk)
+		merge:SetEnabled(usable > 0)
+
+		-- DESPERTAR dourado se elegível; senão barra com o progresso geral. Fica na área rolável (Extra)
+		-- logo abaixo das barras de evolução, para o rodapé fixo (UPAR/EQUIPAR) ocupar pouco no celular.
+		local row: Frame = New("Frame", {
+			Name = "AwakenRow",
+			BackgroundTransparency = 1,
+			Size = UDim2.new(1, 0, 0, ROW_HEIGHT),
+			LayoutOrder = 30,
+		}, extra)
+		if progress.Eligible then
+			local awaken: PixelComponents.ButtonHandle
+			awaken = PixelComponents.PixelButton(row, {
+				Text = "DESPERTAR",
+				Variant = "Primary",
+				Size = UDim2.fromScale(1, 1),
+				TextSize = TextSize.Body,
+				OnClick = function()
+					Requests.Run(awaken, function()
+						return NetworkClient.AwakenHero(entry.Uid)
+					end, nil, nil)
+				end,
+			})
+		else
+			local percent = math.floor(progress.Overall * 100)
+			local barHolder: Frame = New("Frame", {
+				BackgroundTransparency = 1,
+				Size = UDim2.fromScale(1, 1),
+			}, row)
+			local bar = PixelComponents.AnimatedBar(barHolder, {
+				AnchorPoint = Vector2.new(0, 0.5),
+				Position = UDim2.fromScale(0, 0.5),
+				Size = UDim2.new(1, 0, 0, 38),
+				Color = Color.Brass,
+				ShowText = true,
+				TextSize = TextSize.Small,
+			})
+			bar:SetValue(progress.Overall, true)
+			bar:SetText(`DESPERTAR {percent}% - falta {table.concat(progress.Missing, ", ")}`)
+		end
 	end
 
-	local function drawPet(instance: Types.PetInstance)
-		local def = PetCatalog.ById[instance.PetId]
-		if def == nil then
+	-- ------------------------------------------------------------------
+	-- Redesenho
+	-- ------------------------------------------------------------------
+
+	local function entryFor(uid: string?): UnitBrowser.Entry?
+		if uid == nil then
+			return nil
+		end
+		local handle = browser
+		if handle == nil then
+			return nil
+		end
+		for _, entry in handle.All() do
+			if entry.Uid == uid then
+				return entry
+			end
+		end
+		return nil
+	end
+
+	local function drawUnit()
+		local profile = StateController.GetProfile()
+		local handle = browser
+		if handle == nil then
 			return
 		end
-		addLabel(def.Name, "Title", Lookup.RarityColor(def.Rarity))
-		addLines(UnitInfo.Pet(instance))
-		addLabel(`Ouro: {Format.Number(gold())}`, "Number", Color.BrassHi)
-		levelButtons(
-			instance.Uid,
-			instance.Level,
-			GameConstants.Progression.MaxPetLevel,
-			function(levels: number): number
-				return CombatMath.PetLevelGoldCostRange(instance.Level, levels)
-			end,
-			function(uid: string, levels: number): Types.Response<any>
-				return NetworkClient.LevelUpPet(uid, levels)
+		local entry = entryFor(selectedUid)
+		if not BagLogic.SelectionFitsTab(entry, tab) then
+			entry = nil
+		end
+		selectedUid =
+			BagLogic.ReconcileSelection(if entry ~= nil then selectedUid else nil, handle.Visible(), handle.All())
+		entry = entryFor(selectedUid)
+		handle:SetSelected(selectedUid)
+		currentInspector:ClearFooter()
+		if entry == nil then
+			currentInspector:ShowEmpty("Escolha uma unidade da coleção para ver os detalhes e melhorar.")
+			return
+		end
+		if entry.Kind == "Hero" then
+			local instance = profile.Inventory.Heroes[entry.Uid]
+			local model = if instance ~= nil then UnitInspector.HeroModel(instance) else nil
+			if instance == nil or model == nil then
+				currentInspector:ShowEmpty("Unidade não encontrada.")
+				return
 			end
-		)
+			currentInspector:Show(model)
+			addUpgradeRow(
+				instance.Uid,
+				instance.Level,
+				CombatMath.MaxHeroLevel(instance.Awakened),
+				function(levels: number): number
+					return CombatMath.HeroLevelGoldCostRange(instance.Level, levels)
+				end,
+				function(uid: string, levels: number): Types.Response<any>
+					return NetworkClient.LevelUpHero(uid, levels)
+				end
+			)
+			addAwakening(instance, entry)
+			addManageRow(entry, 3)
+		else
+			local instance = profile.Inventory.Pets[entry.Uid]
+			local model = if instance ~= nil then UnitInspector.PetModel(instance) else nil
+			if instance == nil or model == nil then
+				currentInspector:ShowEmpty("Unidade não encontrada.")
+				return
+			end
+			currentInspector:Show(model)
+			addUpgradeRow(
+				instance.Uid,
+				instance.Level,
+				GameConstants.Progression.MaxPetLevel,
+				function(levels: number): number
+					return CombatMath.PetLevelGoldCostRange(instance.Level, levels)
+				end,
+				function(uid: string, levels: number): Types.Response<any>
+					return NetworkClient.LevelUpPet(uid, levels)
+				end
+			)
+			addManageRow(entry, 2)
+		end
+	end
+
+	local function drawItem()
+		currentInspector:ClearFooter()
+		for _, info in BagLogic.Items do
+			if info.Id == selectedItem then
+				currentInspector:ShowItem(info, Format.Number(itemAmount(info.Id)))
+				return
+			end
+		end
+		currentInspector:ShowEmpty("Escolha uma moeda ou item para ver os detalhes.")
+	end
+
+	local function updateTabLabels()
+		local handle = browser
+		local counts: BagLogic.Counts = { All = 0, Hero = 0, Pet = 0 }
+		if handle ~= nil then
+			counts = BagLogic.Counts(UnitBrowser.CollectAll(StateController.GetProfile()))
+		end
+		for _, rawId in TAB_ORDER do
+			local id: TabId = rawId :: any
+			local button = tabButtons[id]
+			button:SetText(BagLogic.TabLabel(id, counts, Viewport.IsCompact()))
+			button:SetVariant(if id == tab then "Primary" else "Ghost")
+		end
+	end
+
+	trove:Add(Viewport.Changed:Connect(function()
+		applyColumns()
+		tabRow.Size = UDim2.new(1, 0, 0, math.max(TAB_HEIGHT, Viewport.MinTouch()))
+		updateTabLabels()
+		for _, rawId in TAB_ORDER do
+			local weights = if Viewport.IsCompact() then TAB_WEIGHTS_COMPACT else TAB_WEIGHTS
+			tabButtons[rawId].Button.Size =
+				UDim2.new(weights[rawId] or 0.2, -TAB_GAP * (#TAB_ORDER - 1) / #TAB_ORDER, 1, 0)
+		end
+	end))
+
+	local function showHosts()
+		unitHost.Visible = BagLogic.TabListsUnits(tab)
+		itemHost.Visible = tab == "Items"
+		gearHost.Visible = tab == "Gear"
 	end
 
 	redraw = function()
-		order = 0
-		clearDetail()
-		local profile = StateController.GetProfile()
-		if selectedUid == nil then
-			-- Seleciona a primeira unidade (menor Uid, estável) para o detalhe nunca abrir vazio.
-			local inventory: { [string]: any } = if kind == "Hero"
-				then profile.Inventory.Heroes
-				else profile.Inventory.Pets
-			local first: string? = nil
-			for key in inventory do
-				if first == nil or key < first then
-					first = key
-				end
+		updateTabLabels()
+		showHosts()
+		if BagLogic.TabListsUnits(tab) then
+			local handle = browser
+			if handle ~= nil then
+				handle:Refresh()
 			end
-			selectedUid = first
-		end
-		local uid = selectedUid
-		local hero = if uid ~= nil then profile.Inventory.Heroes[uid] else nil
-		local pet = if uid ~= nil then profile.Inventory.Pets[uid] else nil
-		if kind == "Hero" and hero ~= nil then
-			drawHero(hero)
-		elseif kind == "Pet" and pet ~= nil then
-			drawPet(pet)
+			drawUnit()
+		elseif tab == "Items" then
+			local grid = itemGrid
+			if grid ~= nil then
+				grid:SetItems(BagLogic.Items, true)
+			end
+			drawItem()
 		else
-			selectedUid = nil
-			addLabel("Escolha uma unidade da coleção para melhorar.", "Muted", nil)
+			currentInspector:ClearFooter()
+			currentInspector:ShowEmpty("Equipamentos e Crests chegam na Etapa 2.")
 		end
-		local current = browser
-		if current ~= nil then
-			current:Refresh()
+	end
+
+	selectTab = function(id: TabId)
+		if tab == id then
+			return
 		end
+		tab = id
+		local handle = browser
+		if handle ~= nil and BagLogic.TabListsUnits(id) then
+			handle:SetKind(if id == "Hero" then "Hero" elseif id == "Pet" then "Pet" else "All")
+		end
+		redraw()
 	end
 
 	openHook = function()
@@ -399,25 +686,30 @@ local function mount(content: GuiObject, trove: Trove.Trove)
 			return
 		end
 		selectedUid = requested
-		kind = if StateController.GetProfile().Inventory.Pets[requested] ~= nil then "Pet" else "Hero"
-		tabs:Select(kind, true)
-		local current = browser
-		if current ~= nil then
-			current:SetKind(kind)
+		local isPet = StateController.GetProfile().Inventory.Pets[requested] ~= nil
+		tab = if isPet then "Pet" else "Hero"
+		local handle = browser
+		if handle ~= nil then
+			handle:SetKind(tab :: "Hero" | "Pet")
 		end
 	end
 	trove:Add(function()
 		openHook = nil
+		local grid = itemGrid
+		itemGrid = nil
+		if grid ~= nil then
+			grid:Destroy()
+		end
 	end)
 	base = PanelBase.new(trove, {
-		Sections = { "Inventory", "Currencies", "Team" },
+		Sections = { "Inventory", "Currencies", "Team", "Titles" },
 		Redraw = redraw,
 	})
 end
 
 local panel: ClientTypes.PanelModule = {
 	Id = "Forge",
-	Title = "Forja",
+	Title = "BAG",
 	Mount = mount,
 	OnOpen = function()
 		local handle = base
@@ -426,6 +718,7 @@ local panel: ClientTypes.PanelModule = {
 			hook()
 		end
 		if handle ~= nil then
+			handle.Invalidate()
 			handle.Open()
 		end
 	end,

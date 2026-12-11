@@ -190,9 +190,9 @@ GameConstants.Combat = {
 	CritChanceCap = 0.75,
 	BaseCritDamage = 0.5,
 	-- Janela tática: Ultimate manual dentro do telegraph interrompe o chefe.
-	InterruptDamageBonus = 0.35,
+	InterruptDamageBonus = 0.60, -- [Fase 4] 0.35 -> 0.60 (calibração aprovada)
 	InterruptLootBonus = 0.35,
-	DefaultTelegraphWindowTicks = 10, -- 2 s em 1x
+	DefaultTelegraphWindowTicks = 12, -- 2.4 s em 1x [Fase 4: 10 -> 12]
 	MaxConcurrentBattles = 24,
 	MaxEventsPerPacket = 64,
 	ResultScreenSeconds = 3,
@@ -202,7 +202,7 @@ GameConstants.Combat = {
 GameConstants.Duo = {
 	ActivatorEnergy = 100, -- energia mínima de quem aciona (cheia)
 	PartnerEnergyFraction = 0.9, -- fração mínima da energia máxima do parceiro
-	PowerBonus = 1.35, -- multiplicador sobre a soma dos PowerMultiplier das duas Ultimates
+	PowerBonus = 1.35, -- dano TOTAL da dupla = 1.35x a soma dos PowerMultiplier (dividido por 2 golpes). A cura NÃO é dividida (decisão do usuário na Fase 4)
 	InterruptManualOnly = true, -- Auto dispara a combinada, mas não interrompe o chefe
 	AutoPrefersDuo = true, -- dupla pronta tem prioridade sobre Ultimates solo no Auto
 	MaxVfxPerSecond = 24, -- orçamento de VFX no palco (cliente corta efeitos secundários acima disso)
@@ -376,6 +376,10 @@ GameConstants.Trust = {
 	AltMinAccountLevel = 40,
 	AltMinChapterCleared = 8,
 	AltMinActivePlaySeconds = 10 * 3600,
+	-- Fase 4: batalhas iniciadas automaticamente (Auto-Continue e auto-start do login) só creditam tempo ativo
+	-- se houve uma AÇÃO MANUAL real nos últimos AutoActionWindowSeconds, com teto de crédito por hora.
+	AutoActionWindowSeconds = 600,
+	AutoCreditCapPerHourSeconds = 1800,
 	-- Limiares de detecção ficam em src/server/ServerConstants.luau (não replicam ao cliente).
 }
 

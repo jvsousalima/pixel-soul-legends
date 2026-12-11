@@ -202,7 +202,7 @@ export type AntiAbuseServiceApi = {
 	Init: () -> (),
 	Start: () -> (),
 	-- Ação validada pelo servidor (credita tempo ativo e alimenta a telemetria de intervalos).
-	RecordVerifiedAction: (player: Player, action: string) -> (),
+	RecordVerifiedAction: (player: Player, action: string, options: { Auto: boolean? }?) -> (),
 	-- Tentativa em estado inválido (sinal de risco; nunca pune sozinho).
 	RecordInvalidState: (player: Player, reason: string) -> (),
 	IsThrottled: (player: Player) -> boolean,

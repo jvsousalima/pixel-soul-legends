@@ -99,6 +99,40 @@ function UnitInfo.Pet(instance: Types.PetInstance): { Line }
 	return lines
 end
 
+-- Só descrição e habilidades (o inspetor mostra raridade, nível e atributos em componentes próprios).
+function UnitInfo.HeroSkills(instance: Types.HeroInstance, showAwakened: boolean): { Line }
+	local def = HeroCatalog.ById[instance.HeroId]
+	if def == nil then
+		return {}
+	end
+	local lines: { Line } = {}
+	table.insert(lines, { Text = def.Description, Kind = "Muted" })
+	table.insert(lines, skillLine("Básico", def.Basic))
+	local awakening = TeamMath.AwakeningOf(def, showAwakened)
+	table.insert(
+		lines,
+		skillLine(
+			"Ultimate",
+			if awakening ~= nil and awakening.Ultimate ~= nil then awakening.Ultimate else def.Ultimate
+		)
+	)
+	if def.Passive ~= nil then
+		table.insert(lines, skillLine("Passiva", def.Passive))
+	end
+	return lines
+end
+
+function UnitInfo.PetSkills(instance: Types.PetInstance): { Line }
+	local def = PetCatalog.ById[instance.PetId]
+	if def == nil then
+		return {}
+	end
+	return {
+		{ Text = def.Description, Kind = "Muted" },
+		skillLine("Habilidade", def.Skill),
+	}
+end
+
 -- Cria os rótulos de `lines` dentro de `parent` (que deve ter um UIListLayout).
 function UnitInfo.Render(parent: Instance, lines: { Line }, firstOrder: number?)
 	local order = firstOrder or 1

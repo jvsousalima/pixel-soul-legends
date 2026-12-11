@@ -1,5 +1,7 @@
 --!strict
--- Testes do WorldLayout (Agente 4). Rodar: lune run tests/a4_world.spec.luau
+-- Testes do WorldLayout e do lobby mínimo (Agente 4). Rodar: lune run tests/a4_world.spec.luau
+local fs = require("@lune/fs")
+
 local WorldLayout = require("../src/shared/Modules/WorldLayout")
 
 local passed = 0
@@ -13,42 +15,59 @@ local function check(name: string, condition: boolean)
 	end
 end
 
-check("5 temas", #WorldLayout.ThemeIds == 5)
-local origins: { [string]: boolean } = {}
-for _, id in WorldLayout.ThemeIds do
-	local origin = WorldLayout.ArenaOrigin(id)
-	local key = `{origin.X},{origin.Y},{origin.Z}`
-	check("origem unica " .. id, not origins[key])
-	origins[key] = true
-	check("tema existe " .. id, WorldLayout.GetTheme(id) ~= nil)
-end
+-- ---------------------------------------------------------------------
+-- Lobby 3D mínimo e neutro (ArenaBuilderService): dados puros + inspeção estática do fonte
+-- ---------------------------------------------------------------------
 
-for slot = 1, 5 do
-	local p = WorldLayout.AllyPosition(slot)
-	check("aliado a esquerda " .. slot, p.X < 0 and math.abs(p.X) < WorldLayout.ArenaFloor.HalfWidth)
-end
+local lobby = WorldLayout.Lobby
+check("spawn sobre o chao", lobby.SpawnPosition.Y >= lobby.SpawnThickness / 2 and lobby.SpawnPosition.Y < 3)
+check(
+	"spawn dentro do chao",
+	math.abs(lobby.SpawnPosition.X) + lobby.SpawnSize / 2 < lobby.HalfExtent
+		and math.abs(lobby.SpawnPosition.Z) + lobby.SpawnSize / 2 < lobby.HalfExtent
+)
+check(
+	"ponto do dummy dentro do chao",
+	math.abs(lobby.TrainingDummyPosition.X) < lobby.HalfExtent
+		and math.abs(lobby.TrainingDummyPosition.Z) < lobby.HalfExtent
+)
+check("dummy longe do spawn", math.abs(lobby.TrainingDummyPosition.X - lobby.SpawnPosition.X) > lobby.SpawnSize)
+check("nomes do lobby", WorldLayout.LobbyName == "Lobby" and WorldLayout.SpawnName == "PSLSpawn")
+check("nome do ponto do dummy", WorldLayout.TrainingDummyPointName == "TrainingDummyPoint")
+check("sem arenas 3D no layout", (WorldLayout :: any).Themes == nil and (WorldLayout :: any).ArenaOrigin == nil)
 
-local function overlaps(widths: { number })
-	local positions = WorldLayout.EnemyPositions(widths)
-	check("posicoes por inimigo", #positions == #widths)
-	for i = 1, #positions do
-		check("inimigo a direita " .. i, positions[i].X > 0)
-		if i > 1 then
-			local gap = positions[i].X - positions[i - 1].X - (widths[i] + widths[i - 1]) / 2
-			check("sem sobreposicao " .. i, gap >= 0.3)
-		end
+local source = fs.readFile("src/server/World/ArenaBuilderService.luau")
+local function countMatches(text: string, pattern: string): number
+	local count = 0
+	for _ in string.gmatch(text, pattern) do
+		count += 1
 	end
-	local last = positions[#positions]
-	check("dentro do piso", last.X + widths[#widths] / 2 <= WorldLayout.ArenaFloor.HalfWidth)
-	local minX, maxX = WorldLayout.StageBounds(widths)
-	check("StageBounds ordenado", minX < maxX)
+	return count
 end
-overlaps({ 3.0, 3.0, 3.0 })
-overlaps({ 3.8, 3.0, 3.8, 3.0, 3.0 })
-overlaps({ 7.6 })
-overlaps({ 7.6, 3.0, 3.0 })
-check("largura chefe", WorldLayout.EnemyWidth(true, "DPS") == WorldLayout.BossWidth)
-check("largura bruto", WorldLayout.EnemyWidth(false, "Tank") >= WorldLayout.MinionWidth)
+
+-- Peças: Ground, Plaza, SpawnLocation, TrainingDummyPad, TrainingDummyPoint e 4 paredes = 9 (orçamento <= 12).
+local addPartCalls = countMatches(source, "addPart%(") - 2 -- definição + chamada interna de disc()
+local discCalls = countMatches(source, "disc%(model,") -- 2 chamadas (Plaza e TrainingDummyPad)
+local spawnCalls = countMatches(source, 'Instance%.new%("SpawnLocation"%)')
+local expectedParts = addPartCalls + discCalls + spawnCalls
+check("lobby com 9 pecas", expectedParts == 9)
+check("lobby dentro do orcamento (<= 12)", expectedParts <= 12)
+check("um unico SpawnLocation", spawnCalls == 1)
+check("ponto do dummy no fonte", string.find(source, "TrainingDummyPointName", 1, true) ~= nil)
+check("PartCounts exposto", string.find(source, "function ArenaBuilderService.PartCounts", 1, true) ~= nil)
+check(
+	"Init e Start expostos",
+	string.find(source, "function ArenaBuilderService.Init", 1, true) ~= nil
+		and string.find(source, "function ArenaBuilderService.Start", 1, true) ~= nil
+)
+
+local lowered = string.lower(source)
+for _, word in { "gear", "orrery", "clockwork", "steam", "brass", "cog", "arcane", "forge", "observatory" } do
+	check("sem tema steampunk: " .. word, string.find(lowered, word, 1, true) == nil)
+end
+for _, word in { "buildarena", "buildsolarforge", "buildlobbyinto", "bloomeffect", "sunrayseffect", "while true" } do
+	check("sem codigo morto/pesado: " .. word, string.find(lowered, word, 1, true) == nil)
+end
 
 -- ---------------------------------------------------------------------
 -- Palco 2D: zonas de HUD em 1544x772 e 667x375 (docs/PIVOT_SHONEN.md seção 3)

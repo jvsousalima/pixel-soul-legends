@@ -30,6 +30,7 @@ local EconomyService = require("../Core/EconomyService") :: ServiceTypes.Economy
 local AntiAbuseService = require("../Core/AntiAbuseService") :: ServiceTypes.AntiAbuseServiceApi
 local PrivateServerService = require("../Core/PrivateServerService") :: ServiceTypes.PrivateServerServiceApi
 local MonetizationService = require("../Core/MonetizationService") :: ServiceTypes.MonetizationServiceApi
+local ActivityOrigin = require("./ActivityOrigin")
 local CombatEngine = require("./CombatEngine")
 local TeamService = require("./TeamService")
 
@@ -54,6 +55,11 @@ local continueGeneration: { [Player]: number } = {}
 -- responde Ok sem sinal de risco. Vale só por RECENT_BATTLE_SECONDS.
 local lastEndedBattle: { [Player]: { BattleId: string, At: number } } = {}
 local RECENT_BATTLE_SECONDS = 10
+
+-- Origem (manual x Auto) das ações reportadas ao AntiAbuseService. O AntiAbuseService aceita o 3º argumento
+-- `{ Auto = true }` (janela de ação manual + teto por hora); chamado com 2 argumentos ele é manual.
+local recordVerified = AntiAbuseService.RecordVerifiedAction
+local activity = ActivityOrigin.new(recordVerified)
 
 local ModeManagerService = {}
 
@@ -347,6 +353,10 @@ local function startAutoContinue(player: Player, finishedStageId: string, genera
 	end)
 	if response.Ok then
 		NetworkService.SendBattleStart(player, response.Data)
+		-- Iniciada pelo servidor: origem Auto (só credita com ação manual recente; não abre a janela).
+		if targetId ~= TRAINING_STAGE_ID then
+			activity.ReportAutoContinue(player)
+		end
 	end
 end
 
@@ -408,9 +418,9 @@ local function handleStartBattle(
 	request: NetworkSchema.StartBattleRequest
 ): Types.Response<Types.BattleStartPacket>
 	local response = startBattleInternal(player, request.StageId)
-	-- Só o início MANUAL credita jogo ativo (Auto-Continue e training_dummy não contam para o Trust gate).
+	-- training_dummy nunca conta para o Trust gate. StartBattle é sempre origem Auto (ver ActivityOrigin).
 	if response.Ok and request.StageId ~= TRAINING_STAGE_ID then
-		AntiAbuseService.RecordVerifiedAction(player, "StartBattle")
+		activity.ReportStartBattle(player)
 	end
 	return response
 end
@@ -461,7 +471,7 @@ local function handleUseUltimate(player: Player, payload: NetworkSchema.UseUltim
 	end
 	local result = CombatEngine.RequestUltimate(payload.BattleId, payload.Slot)
 	if result == "Queued" then
-		AntiAbuseService.RecordVerifiedAction(player, "UseUltimate")
+		activity.ReportUltimate(player)
 	elseif result == "NoEnergy" or result == "InvalidSlot" then
 		AntiAbuseService.RecordInvalidState(player, "UseUltimate:" .. result)
 	end

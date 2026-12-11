@@ -55,14 +55,19 @@ local function guarded(label: string, fn: () -> ())
 	end
 end
 
-local function createGui(name: string, order: number, fullScreen: boolean?): ScreenGui
+-- hudTop: a HUD sobe até a borda superior (ocupa a faixa da topbar da Roblox, que no centro/direita fica vazia);
+-- os elementos do canto esquerdo se afastam sozinhos dos botões da Roblox (ver HUDController).
+local function createGui(name: string, order: number, fullScreen: boolean?, hudTop: boolean?): ScreenGui
 	local playerGui = Players.LocalPlayer:WaitForChild("PlayerGui")
 	local gui: ScreenGui = New("ScreenGui", {
 		Name = name,
 		DisplayOrder = order,
 		ResetOnSpawn = false,
-		IgnoreGuiInset = false,
-		ScreenInsets = if fullScreen == true then Enum.ScreenInsets.None else Enum.ScreenInsets.CoreUISafeInsets,
+		IgnoreGuiInset = false, -- ScreenInsets é quem manda (IgnoreGuiInset = true somaria um deslocamento negativo)
+		ScreenInsets = if fullScreen == true
+			then Enum.ScreenInsets.None
+			elseif hudTop == true then Enum.ScreenInsets.DeviceSafeInsets
+			else Enum.ScreenInsets.CoreUISafeInsets,
 		ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
 	}, playerGui)
 	Theme.Link(gui)
@@ -140,12 +145,12 @@ local UIRoot: ClientTypes.Controller = {
 			loadingStatus.Text = "Conexão lenta... ainda carregando seu perfil."
 		end)
 
-		local hudGui = createGui("PSL_HUD", 10)
+		local hudGui = createGui("PSL_HUD", 10, false, true)
 		local panelsGui = createGui("PSL_Panels", 20)
 		local scrimGui = createGui("PSL_Scrim", 19, true)
 		local modalsGui = createGui("PSL_Modals", 40, true)
 		local toastsGui = createGui("PSL_Toasts", 50)
-		local hudRoot = Viewport.BindRoot(hudGui, "Root")
+		local hudRoot = Viewport.BindRoot(hudGui, "Root", false)
 		local panelsRoot = Viewport.BindRoot(panelsGui, "Root")
 		local scrimRoot = Viewport.BindRoot(scrimGui, "Root")
 		local modalsRoot = Viewport.BindRoot(modalsGui, "Root")

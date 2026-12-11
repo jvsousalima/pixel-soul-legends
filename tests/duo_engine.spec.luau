@@ -317,6 +317,32 @@ do
 		"ATK próprio: ordem dos ATKs coerente com o dano",
 		(attackA > attackB) == (damageBySource[1] > damageBySource[2])
 	)
+	-- Cada parceiro golpeia UMA vez com PowerMultiplier = soma * bônus / 2 (o bônus vale no total).
+	local DuoCatalog = require("../src/shared/Constants/DuoCatalog")
+	local steamDef = DuoCatalog.ById.steam_eruption
+	local enemy = run.Battle.Units[ENEMY_SLOT]
+	local effectiveness = CombatMath.ElementMultiplier(run.Battle.Units[1].Setup.Element, enemy.Setup.Element)
+	local effectivenessB = CombatMath.ElementMultiplier(run.Battle.Units[2].Setup.Element, enemy.Setup.Element)
+	local expectedA = CombatMath.ComputeDamage(
+		attackA,
+		steamDef.PowerMultiplier,
+		enemy.Setup.Stats.Defense,
+		effectiveness,
+		false,
+		0,
+		1
+	)
+	local expectedB = CombatMath.ComputeDamage(
+		attackB,
+		steamDef.PowerMultiplier,
+		enemy.Setup.Stats.Defense,
+		effectivenessB,
+		false,
+		0,
+		1
+	)
+	check("dano exato do acionador (poder por golpe)", damageBySource[1] == expectedA)
+	check("dano exato do parceiro (poder por golpe)", damageBySource[2] == expectedB)
 	finish(run)
 end
 

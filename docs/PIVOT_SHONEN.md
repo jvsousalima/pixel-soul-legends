@@ -75,6 +75,10 @@ AssetRegistry.GetVfx(key: string): ImageSpec?
 `SpriteRenderer.CreateSprite / CreatePortrait / CreateIcon` mantêm a assinatura; a resolução de alias é interna.
 Telegraph e "BREAK!" são desenhados pelo palco; o indicador de Interrupt dos cards continua do HUD.
 
+Mundo 3D (Fase 4): o lobby steampunk e as 5 arenas 3D temáticas foram substituídos por um lobby mínimo e neutro (9 peças:
+chão, plaza, `PSLSpawn`, base e ponto `TrainingDummyPoint` do VIP Server, 4 paredes invisíveis) construído por
+`ArenaBuilderService`; `ArenaThemeId` segue nos contratos e só escolhe cenário/background do palco 2D.
+
 ## 4. Tabela de nomes aprovada (Ids não mudam)
 
 Clãs (`GameConstants.Element.Faction`, dono: Orquestrador): Fire "Clã da Brasa", Water "Dojo da Maré Azul",

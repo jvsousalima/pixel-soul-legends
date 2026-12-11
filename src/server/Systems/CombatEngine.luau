@@ -147,7 +147,7 @@ type Battle = {
 -- Passos entre uma onda limpa e a próxima (1 s em 1x).
 local WAVE_TRANSITION_STEPS = 5
 -- Passos de atordoamento num chefe interrompido (antes da redução de controle de chefe).
-local INTERRUPT_STUN_STEPS = 16
+local INTERRUPT_STUN_STEPS = 24 -- [Fase 4] 16 -> 24
 -- Passos de espera (em segundos reais) para o ModeManager finalizar uma batalha encerrada.
 local ENDED_GRACE_SECONDS = 10
 -- Passos iniciais sem simulação: dá tempo de o BattleStart chegar ao cliente antes do primeiro evento.

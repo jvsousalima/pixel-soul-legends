@@ -142,6 +142,7 @@ local STATUS_BLOCKERS: { { Id: string, Text: string } } = {
 local trove = Trove.new()
 local mounted = false
 local lobby: Frame? = nil
+local accountBox: PixelComponents.FrameHandle? = nil
 local battleRoot: Frame? = nil
 
 -- Lobby
@@ -480,6 +481,11 @@ local function barSpecs(): { BarSpec }
 	}
 end
 
+-- A HUD ocupa também a faixa da topbar da Roblox; o que fica à esquerda desce essa altura (em unidades de design).
+local function coreTopInset(): number
+	return math.ceil(GuiService:GetGuiInset().Y / math.max(0.1, Viewport.Scale()))
+end
+
 local function buildLobby(root: Frame)
 	local frame: Frame = New("Frame", {
 		Name = "Lobby",
@@ -489,7 +495,10 @@ local function buildLobby(root: Frame)
 	lobby = frame
 
 	-- Canto superior esquerdo: LV e barra de XP.
-	local account = pixelBox(frame, "Account", UDim2.fromOffset(250, 76), UDim2.fromOffset(12, 8))
+	-- A HUD sobe até a borda superior: o canto esquerdo desce a altura da topbar da Roblox (botões do menu).
+	local coreTop = coreTopInset()
+	local account = pixelBox(frame, "Account", UDim2.fromOffset(250, 76), UDim2.fromOffset(12, 8 + coreTop))
+	accountBox = account
 	levelLabel = PixelComponents.Label(account.Content, "LV 1", "Number", {
 		Position = UDim2.fromOffset(4, 0),
 		Size = UDim2.new(1, -70, 0, 30),
@@ -624,6 +633,11 @@ end
 
 -- Compacto: barra com 5 botões (PETS e GUILD vão para MORE). Alturas vêm de LayoutMath.
 local function layoutLobby()
+	-- O card LV acompanha o inset da topbar da Roblox (muda com rotação e com a barra).
+	local account = accountBox
+	if account ~= nil then
+		account.Root.Position = UDim2.fromOffset(12, 8 + coreTopInset())
+	end
 	local bar = sideBar
 	if bar == nil then
 		return
@@ -641,7 +655,7 @@ local function layoutLobby()
 	local side = LayoutMath.SideButtonSize(design.Y, visibleCount, SIDE_GAP, 96)
 	side = math.max(side, Viewport.MinTouch())
 	local width = math.max(side, 84)
-	bar.Position = UDim2.fromOffset(12, math.floor(design.Y * LayoutMath.TopZone) + 8)
+	bar.Position = UDim2.fromOffset(12, math.floor(design.Y * LayoutMath.TopZone) + 8 + coreTopInset())
 	bar.Size = UDim2.fromOffset(width, visibleCount * (side + SIDE_GAP))
 	for _, entry in barButtons do
 		entry.Handle.Button.Size = UDim2.fromOffset(width, side)

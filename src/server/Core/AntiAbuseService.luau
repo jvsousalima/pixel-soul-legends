@@ -25,9 +25,10 @@ local ServerConstants = require("../ServerConstants")
 local ServiceTypes = require("../ServiceTypes")
 local DataService = require("./DataService")
 local NetworkService = require("./NetworkService")
+local TrustCredit = require("./TrustCredit")
 
 type PlayerState = {
-	LastVerifiedAt: number?, -- os.clock da última ação verificada
+	Credit: TrustCredit.State, -- janela manual, teto de crédito automático e referência de intervalos
 	LastPingAt: number?,
 	Intervals: { number }, -- janela deslizante de intervalos entre ações verificadas
 	Signals: { [string]: number }, -- categoria -> unix do último sinal (janela ativa)
@@ -258,7 +259,34 @@ local function creditPlayTime(profile: Types.ProfileData, seconds: number)
 	end
 end
 
-local function recordVerifiedAction(player: Player, action: string)
+-- Opções de RecordVerifiedAction. Auto = true marca ação originada no servidor/automática (ex.: Auto-Continue,
+-- ultimate automática). O servidor decide a classe: este flag só PODE REDUZIR crédito, nunca aumentá-lo.
+export type VerifiedActionOptions = { Auto: boolean? }
+
+local function creditConfig(): TrustCredit.Config
+	return {
+		WindowSeconds = GameConstants.Trust.AutoActionWindowSeconds,
+		CapPerHourSeconds = GameConstants.Trust.AutoCreditCapPerHourSeconds,
+		IdleTimeoutSeconds = TRUST.ActivityIdleTimeoutSeconds,
+	}
+end
+
+local TRUST_CREDIT_CONFIG = creditConfig()
+
+-- StartBattle nunca abre a janela manual: o servidor não prova que foi um clique humano (o cliente envia
+-- StartBattle sozinho no auto-start do login e em loops). Credita só como "Auto" (janela aberta + teto/hora).
+local function classify(action: string, options: VerifiedActionOptions?): TrustCredit.Kind
+	if action == "StartBattle" or (options ~= nil and options.Auto == true) then
+		return "Auto"
+	end
+	if action == "UseUltimate" then
+		return "Ultimate"
+	end
+	return "Manual"
+end
+
+-- Assinatura: RecordVerifiedAction(player, action, options?). Compatível com os chamadores de 2 argumentos.
+local function recordVerifiedAction(player: Player, action: string, options: VerifiedActionOptions?)
 	if ACTIVE_PLAY_ACTIONS[action] ~= true then
 		return
 	end
@@ -267,24 +295,16 @@ local function recordVerifiedAction(player: Player, action: string)
 	if profile == nil or state == nil then
 		return
 	end
-	local now = os.clock()
-	local last = state.LastVerifiedAt
-	state.LastVerifiedAt = now
-	if last == nil then
-		return
-	end
-	local delta = now - last
-	if delta <= 0 then
-		return
-	end
-	if delta <= TRUST.ActivityIdleTimeoutSeconds then
-		table.insert(state.Intervals, delta)
+	local result = TrustCredit.record(state.Credit, TRUST_CREDIT_CONFIG, os.clock(), classify(action, options))
+	local interval = result.MacroInterval
+	if interval ~= nil then
+		table.insert(state.Intervals, interval)
 		if #state.Intervals > ABUSE.MacroMinSamples then
 			table.remove(state.Intervals, 1)
 		end
 		analyzeIntervals(player, state)
 	end
-	creditPlayTime(profile, math.min(delta, TRUST.ActivityIdleTimeoutSeconds))
+	creditPlayTime(profile, result.Credit)
 end
 
 local function recordInvalidState(player: Player, reason: string)
@@ -310,14 +330,17 @@ local function handleActivityPing(player: Player, payload: NetworkSchema.Activit
 	local last = state.LastPingAt
 	state.LastPingAt = now
 
-	-- O ping nunca credita sozinho: exige uma ação de gameplay verificada recentemente.
-	local lastVerified = state.LastVerifiedAt
+	-- O ping nunca credita sozinho: exige ação MANUAL real em <= ActivityIdleTimeoutSeconds e passa pelo teto horário.
+	local lastVerified = state.Credit.LastVerifiedAt
 	local recentlyActive = lastVerified ~= nil and now - lastVerified <= TRUST.ActivityIdleTimeoutSeconds
 	if payload.InputCount > 0 then
 		state.ZeroInputSince = nil
-		if last ~= nil and recentlyActive then
+		if last ~= nil then
 			local delta = math.min(now - last, TRUST.ActivityIdleTimeoutSeconds)
-			creditPlayTime(profile, delta * TRUST.ActivityPingWeight)
+			creditPlayTime(
+				profile,
+				TrustCredit.recordPing(state.Credit, TRUST_CREDIT_CONFIG, now, delta * TRUST.ActivityPingWeight)
+			)
 		end
 		return
 	end
@@ -353,7 +376,7 @@ end
 
 local function onProfileLoaded(player: Player, profile: Types.ProfileData)
 	local state: PlayerState = {
-		LastVerifiedAt = nil,
+		Credit = TrustCredit.newState(),
 		LastPingAt = nil,
 		Intervals = {},
 		Signals = {},

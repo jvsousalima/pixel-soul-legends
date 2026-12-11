@@ -1,10 +1,12 @@
 --!strict
 --[[
-	UnitBrowser.luau — Coleção de heróis/pets com filtros e ordenação (Agente 5).
+	UnitBrowser.luau — Coleção de heróis/pets: busca, filtros e grade de tiles (Agente 5).
 
-	Filtros por elemento, papel (só heróis) e raridade, ordenação, paginação (no máximo ~30 cards vivos).
-	Usado pelos painéis de Time e Forja. Os filtros são botões que ciclam entre as opções: funcionam por
-	toque e gamepad, sem menus suspensos nem hover.
+	Barra de busca por nome ("Buscar...") + pills compactos (Raridade, Elemento, Papel, ordenação) + grade
+	de tiles quadrados (UnitTile). Usado pelos painéis de Time (HEROES) e BAG, para a interface ser a mesma.
+	A lógica de busca/filtro/ordenação vive em BagLogic (pura e testada). Os pills ciclam entre as opções:
+	funcionam por toque e gamepad, sem menus suspensos nem hover. O TextBox de busca não dispara atalhos
+	porque o HUD só aceita ações de teclado quando nenhum TextBox está focado (InputGate).
 ]]
 
 local Types = require("@game/ReplicatedStorage/Shared/Types")
@@ -14,30 +16,20 @@ local PetCatalog = require("@game/ReplicatedStorage/Shared/Constants/PetCatalog"
 local Trove = require("@game/ReplicatedStorage/Shared/Modules/Trove")
 local StateController = require("../Controllers/StateController")
 local PixelComponents = require("./PixelComponents")
+local BagLogic = require("./BagLogic")
+local UnitGrid = require("./UnitGrid")
+local UnitTile = require("./UnitTile")
 local Lookup = require("./Lookup")
+local Theme = require("./Theme")
 local Viewport = require("./Viewport")
 
-export type Kind = "Hero" | "Pet"
-
-export type Entry = {
-	Uid: string,
-	Kind: Kind,
-	DefId: string,
-	Rarity: string,
-	Element: string,
-	Role: string,
-	Name: string,
-	Level: number,
-	Copies: number,
-	Locked: boolean,
-	Awakened: boolean,
-	Shiny: boolean,
-	Equipped: boolean,
-}
+export type Kind = BagLogic.Kind
+export type BrowseKind = "All" | "Hero" | "Pet"
+export type Entry = BagLogic.Entry
 
 export type Options = {
-	Kind: Kind,
-	-- Cada entrada vira um UnitCard; o painel decide o clique.
+	Kind: BrowseKind,
+	-- Cada entrada vira um UnitTile; o painel decide o clique.
 	OnSelect: (entry: Entry) -> (),
 	SelectedUid: () -> string?,
 	-- Filtro extra opcional (ex.: esconder o que já está no time).
@@ -47,25 +39,30 @@ export type Options = {
 	-- true: o pai tem UIListLayout e o navegador ocupa o espaço restante (UIFlexItem).
 	Flex: boolean?,
 	LayoutOrder: number?,
-	PageSize: number?,
+	MinCell: number?,
 	EmptyText: string?,
 }
 
 export type Handle = {
 	Root: Frame,
+	-- Reconstrói a lista com o perfil atual (preserva página e rolagem).
 	Refresh: (self: Handle) -> (),
-	SetKind: (self: Handle, kind: Kind) -> (),
+	SetKind: (self: Handle, kind: BrowseKind) -> (),
+	-- Só atualiza o destaque dos tiles vivos (sem reconstruir a grade).
+	SetSelected: (self: Handle, uid: string?) -> (),
 	Visible: () -> { Entry },
+	-- Todas as unidades do tipo atual, sem filtro (para contadores e seleção).
+	All: () -> { Entry },
 }
 
 local New = PixelComponents.New
-local FILTER_HEIGHT = 52
 
-local SORTS: { { Id: string, Text: string } } = {
-	{ Id = "Rarity", Text = "Raridade" },
-	{ Id = "Level", Text = "Nível" },
-	{ Id = "Name", Text = "Nome" },
-}
+local SEARCH_DEBOUNCE_SECONDS = 0.15
+local SEARCH_WIDTH = 130
+local PILL_HEIGHT = 44
+
+local ELEMENTS: { string } = { "Fire", "Water", "Nature", "Light", "Dark" }
+local ROLES: { string } = { "Tank", "DPS", "Support" }
 
 local UnitBrowser = {}
 
@@ -99,6 +96,7 @@ function UnitBrowser.Collect(profile: Types.ClientProfileView, kind: Kind): { En
 					Kind = "Hero",
 					DefId = def.Id,
 					Rarity = def.Rarity :: string,
+					RarityRank = Lookup.RarityRank(def.Rarity :: string),
 					Element = def.Element :: string,
 					Role = def.Role :: string,
 					Name = def.Name,
@@ -123,6 +121,7 @@ function UnitBrowser.Collect(profile: Types.ClientProfileView, kind: Kind): { En
 					Kind = "Pet",
 					DefId = def.Id,
 					Rarity = def.Rarity :: string,
+					RarityRank = Lookup.RarityRank(def.Rarity :: string),
 					Element = def.Element :: string,
 					Role = "",
 					Name = def.Name,
@@ -139,39 +138,36 @@ function UnitBrowser.Collect(profile: Types.ClientProfileView, kind: Kind): { En
 	return entries
 end
 
-local function sortEntries(entries: { Entry }, sortId: string)
-	table.sort(entries, function(a: Entry, b: Entry): boolean
-		if sortId == "Level" and a.Level ~= b.Level then
-			return a.Level > b.Level
-		end
-		if sortId == "Name" and a.Name ~= b.Name then
-			return a.Name < b.Name
-		end
-		local rankA = Lookup.RarityRank(a.Rarity)
-		local rankB = Lookup.RarityRank(b.Rarity)
-		if rankA ~= rankB then
-			return rankA > rankB
-		end
-		if a.Level ~= b.Level then
-			return a.Level > b.Level
-		end
-		if a.Name ~= b.Name then
-			return a.Name < b.Name
-		end
-		return a.Uid < b.Uid
-	end)
+-- Heróis e pets juntos (aba TUDO e contadores).
+function UnitBrowser.CollectAll(profile: Types.ClientProfileView): { Entry }
+	local entries = UnitBrowser.Collect(profile, "Hero")
+	for _, entry in UnitBrowser.Collect(profile, "Pet") do
+		table.insert(entries, entry)
+	end
+	return entries
+end
+
+function UnitBrowser.CollectFor(profile: Types.ClientProfileView, kind: BrowseKind): { Entry }
+	if kind == "All" then
+		return UnitBrowser.CollectAll(profile)
+	end
+	return UnitBrowser.Collect(profile, kind)
 end
 
 function UnitBrowser.new(parent: Instance, trove: Trove.Trove, options: Options): Handle
-	local kind: Kind = options.Kind
-	local elementFilter = 0 -- 0 = todos; senão índice em ELEMENTS
-	local roleFilter = 0
-	local rarityFilter = 0
-	local sortIndex = 1
+	local kind: BrowseKind = options.Kind
+	local query = ""
+	local elementFilter: string? = nil
+	local roleFilter: string? = nil
+	local rarityFilter: string? = nil
+	local sortId = "Rarity"
 	local visible: { Entry } = {}
-	local elements: { string } = { "Fire", "Water", "Nature", "Light", "Dark" }
-	local roles: { string } = { "Tank", "DPS", "Support" }
+	local everything: { Entry } = {}
+	local tiles: { [string]: UnitTile.TileHandle } = {}
+	local lastSignature = ""
+	local searchThread: thread? = nil
 	local rarities: { string } = GameConstants.Rarity.Order :: any
+	local selectedUidFn = options.SelectedUid
 
 	local root: Frame = New("Frame", {
 		Name = "UnitBrowser",
@@ -189,49 +185,149 @@ function UnitBrowser.new(parent: Instance, trove: Trove.Trove, options: Options)
 		SortOrder = Enum.SortOrder.LayoutOrder,
 	}, root)
 
-	local bar: Frame = New("Frame", {
-		Name = "Filters",
+	-- Linha única; se faltar largura (celular) rola na horizontal em vez de quebrar em duas linhas.
+	local bar: ScrollingFrame = New("ScrollingFrame", {
+		Name = "Toolbar",
 		BackgroundTransparency = 1,
-		Size = UDim2.new(1, 0, 0, FILTER_HEIGHT),
-		AutomaticSize = Enum.AutomaticSize.Y,
+		BorderSizePixel = 0,
+		Size = UDim2.new(1, 0, 0, PILL_HEIGHT + 10),
+		CanvasSize = UDim2.fromScale(0, 0),
+		AutomaticCanvasSize = Enum.AutomaticSize.X,
+		ScrollingDirection = Enum.ScrollingDirection.X,
+		ScrollBarThickness = 4,
 		LayoutOrder = 1,
 	}, root)
 	New("UIListLayout", {
 		FillDirection = Enum.FillDirection.Horizontal,
-		Wraps = true,
 		Padding = UDim.new(0, 6),
 		SortOrder = Enum.SortOrder.LayoutOrder,
 		VerticalAlignment = Enum.VerticalAlignment.Center,
 	}, bar)
 
-	local pager: PixelComponents.PagerHandle? = nil
-	local handle: Handle
-	local selectedUidFn = options.SelectedUid
+	-- Busca por nome.
+	local searchFrame = PixelComponents.PixelFrame(bar, {
+		Style = "Inset",
+		Name = "Search",
+		Size = UDim2.fromOffset(SEARCH_WIDTH, PILL_HEIGHT),
+		LayoutOrder = 1,
+	})
+	local searchBox: TextBox = New("TextBox", {
+		Name = "SearchInput",
+		BackgroundTransparency = 1,
+		Size = UDim2.new(1, -16, 1, 0),
+		Position = UDim2.fromOffset(8, 0),
+		PlaceholderText = "Buscar...",
+		Text = "",
+		ClearTextOnFocus = false,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextSize = Theme.TextSize.Small,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		SelectionImageObject = Theme.SelectionImage(),
+	}, searchFrame.Content)
+	Theme.Tagged(searchBox, Theme.Tag.Input)
 
-	local function rebuild(keepPage: boolean)
-		local view = StateController.GetProfile()
-		local all = UnitBrowser.Collect(view, kind)
-		local result: { Entry } = {}
-		for _, entry in all do
-			local pass = true
-			if elementFilter > 0 and entry.Element ~= elements[elementFilter] then
-				pass = false
-			end
-			if roleFilter > 0 and kind == "Hero" and entry.Role ~= roles[roleFilter] then
-				pass = false
-			end
-			if rarityFilter > 0 and entry.Rarity ~= rarities[rarityFilter] then
-				pass = false
-			end
-			local accept = options.Accept
-			if pass and accept ~= nil and not accept(entry) then
-				pass = false
-			end
-			if pass then
-				table.insert(result, entry)
-			end
+	local pager: UnitGrid.GridHandle? = nil
+	local rebuild: (keepPage: boolean, onlyIfChanged: boolean?) -> ()
+
+	local function pill(text: string, width: number, order: number, onClick: () -> ()): PixelComponents.ButtonHandle
+		local handle = PixelComponents.PixelButton(bar, {
+			Text = text,
+			Variant = "Ghost",
+			Size = UDim2.fromOffset(width, PILL_HEIGHT),
+			LayoutOrder = order,
+			TextSize = Theme.TextSize.Small,
+			OnClick = onClick,
+		})
+		handle.Label.TextWrapped = false
+		return handle
+	end
+
+	local rarityButton: PixelComponents.ButtonHandle
+	local elementButton: PixelComponents.ButtonHandle
+	local roleButton: PixelComponents.ButtonHandle
+	local sortButton: PixelComponents.ButtonHandle
+
+	local function updateLabels()
+		local compact = Viewport.IsCompact()
+		-- Alvo de toque mínimo cresce em unidades de design quando a escala cai (celular).
+		local pillHeight = math.max(PILL_HEIGHT, Viewport.MinTouch())
+		bar.Size = UDim2.new(1, 0, 0, pillHeight + 10)
+		rarityButton:SetText(if rarityFilter ~= nil then Lookup.RarityName(rarityFilter) else "Raridade")
+		rarityButton:SetVariant(if rarityFilter ~= nil then "Primary" else "Ghost")
+		elementButton:SetText(if elementFilter ~= nil then Lookup.ElementName(elementFilter) else "Elemento")
+		elementButton:SetVariant(if elementFilter ~= nil then "Primary" else "Ghost")
+		roleButton:SetText(if roleFilter ~= nil then Lookup.RoleName(roleFilter) else "Papel")
+		roleButton:SetVariant(if roleFilter ~= nil then "Primary" else "Ghost")
+		sortButton:SetText(BagLogic.SortShortLabel(sortId))
+		sortButton:SetVariant("Secondary")
+		roleButton.Button.Visible = kind ~= "Pet"
+		-- Larguras fixas que cabem o texto numa linha (o texto do botão não quebra).
+		rarityButton.Button.Size = UDim2.fromOffset(if compact then 100 else 104, pillHeight)
+		elementButton.Button.Size = UDim2.fromOffset(if compact then 108 else 112, pillHeight)
+		roleButton.Button.Size = UDim2.fromOffset(if compact then 76 else 80, pillHeight)
+		sortButton.Button.Size = UDim2.fromOffset(if compact then 92 else 96, pillHeight)
+		searchFrame.Root.Size = UDim2.fromOffset(if compact then 120 else SEARCH_WIDTH, pillHeight)
+	end
+
+	rarityButton = pill("Raridade", 124, 2, function()
+		rarityFilter = BagLogic.Cycle(rarities, rarityFilter)
+		updateLabels()
+		rebuild(false)
+	end)
+	elementButton = pill("Elemento", 124, 3, function()
+		elementFilter = BagLogic.Cycle(ELEMENTS, elementFilter)
+		updateLabels()
+		rebuild(false)
+	end)
+	roleButton = pill("Papel", 104, 4, function()
+		roleFilter = BagLogic.Cycle(ROLES, roleFilter)
+		updateLabels()
+		rebuild(false)
+	end)
+	sortButton = pill("", 220, 5, function()
+		sortId = BagLogic.NextSort(sortId)
+		updateLabels()
+		rebuild(false)
+	end)
+	updateLabels()
+	trove:Add(Viewport.Changed:Connect(updateLabels))
+
+	trove:Connect(searchBox:GetPropertyChangedSignal("Text"), function()
+		if searchThread ~= nil then
+			task.cancel(searchThread)
+			searchThread = nil
 		end
-		sortEntries(result, SORTS[sortIndex].Id)
+		searchThread = task.delay(SEARCH_DEBOUNCE_SECONDS, function()
+			searchThread = nil
+			query = searchBox.Text
+			rebuild(false)
+		end)
+	end)
+
+	local function applySelection()
+		local uid = selectedUidFn()
+		for tileUid, tile in tiles do
+			tile:SetSelected(tileUid == uid)
+		end
+	end
+
+	rebuild = function(keepPage: boolean, onlyIfChanged: boolean?)
+		local view = StateController.GetProfile()
+		everything = UnitBrowser.CollectFor(view, kind)
+		local signature = `{kind}#{BagLogic.Signature(everything)}`
+		if onlyIfChanged == true and signature == lastSignature then
+			return
+		end
+		lastSignature = signature
+		local state: BagLogic.FilterState = {
+			Query = query,
+			Element = elementFilter,
+			Role = if kind == "Pet" then nil else roleFilter,
+			Rarity = rarityFilter,
+			Kind = if kind == "All" then nil else kind,
+		}
+		local result = BagLogic.Filter(everything, state, options.Accept)
+		BagLogic.Sort(result, sortId)
 		visible = result
 		local current = pager
 		if current ~= nil then
@@ -239,125 +335,48 @@ function UnitBrowser.new(parent: Instance, trove: Trove.Trove, options: Options)
 		end
 	end
 
-	local elementButton: PixelComponents.ButtonHandle
-	local roleButton: PixelComponents.ButtonHandle
-	local rarityButton: PixelComponents.ButtonHandle
-	local sortButton: PixelComponents.ButtonHandle
-
-	local function updateLabels()
-		-- Compacto: chips curtos numa fila só, para a grade de unidades ficar com a maior parte da altura.
-		local compact = Viewport.IsCompact()
-		elementButton:SetText(
-			if elementFilter ~= 0
-				then Lookup.ElementName(elements[elementFilter])
-				elseif compact then "Elemento"
-				else "Elemento: todos"
-		)
-		roleButton:SetText(
-			if roleFilter ~= 0 then Lookup.RoleName(roles[roleFilter]) elseif compact then "Papel" else "Papel: todos"
-		)
-		rarityButton:SetText(
-			if rarityFilter ~= 0
-				then Lookup.RarityName(rarities[rarityFilter])
-				elseif compact then "Raridade"
-				else "Raridade: todas"
-		)
-		-- O prefixo evita confundir o chip de ordem com o filtro de raridade (ambos podem dizer "Raridade").
-		sortButton:SetText(if compact then "Ord: " .. SORTS[sortIndex].Text else "Ordem: " .. SORTS[sortIndex].Text)
-		roleButton.Button.Visible = kind == "Hero"
-		local chipWidth = if compact then 128 else nil
-		elementButton.Button.Size = UDim2.fromOffset(chipWidth or 200, 48)
-		roleButton.Button.Size = UDim2.fromOffset(chipWidth or 170, 48)
-		rarityButton.Button.Size = UDim2.fromOffset(chipWidth or 210, 48)
-		sortButton.Button.Size = UDim2.fromOffset(chipWidth or 220, 48)
-	end
-
-	elementButton = PixelComponents.PixelButton(bar, {
-		Text = "",
-		Variant = "Ghost",
-		Size = UDim2.fromOffset(200, 48),
-		LayoutOrder = 1,
-		OnClick = function()
-			elementFilter = (elementFilter + 1) % (#elements + 1)
-			updateLabels()
-			rebuild(false)
-		end,
-	})
-	roleButton = PixelComponents.PixelButton(bar, {
-		Text = "",
-		Variant = "Ghost",
-		Size = UDim2.fromOffset(170, 48),
-		LayoutOrder = 2,
-		OnClick = function()
-			roleFilter = (roleFilter + 1) % (#roles + 1)
-			updateLabels()
-			rebuild(false)
-		end,
-	})
-	rarityButton = PixelComponents.PixelButton(bar, {
-		Text = "",
-		Variant = "Ghost",
-		Size = UDim2.fromOffset(210, 48),
-		LayoutOrder = 3,
-		OnClick = function()
-			rarityFilter = (rarityFilter + 1) % (#rarities + 1)
-			updateLabels()
-			rebuild(false)
-		end,
-	})
-	sortButton = PixelComponents.PixelButton(bar, {
-		Text = "",
-		Variant = "Ghost",
-		Size = UDim2.fromOffset(220, 48),
-		LayoutOrder = 4,
-		OnClick = function()
-			sortIndex = sortIndex % #SORTS + 1
-			updateLabels()
-			rebuild(false)
-		end,
-	})
-
-	updateLabels()
-	trove:Add(Viewport.Changed:Connect(updateLabels))
-
-	local cell = PixelComponents.UnitCardSize
-	pager = PixelComponents.GridPager(root, {
-		CellSize = cell,
-		Gap = 8,
-		PageSize = options.PageSize or 24,
-		EmptyText = options.EmptyText or "Nada por aqui ainda. Faça Summons para conseguir unidades.",
+	pager = UnitGrid.new(root, {
+		MinCell = options.MinCell,
+		EmptyText = options.EmptyText or "Nada por aqui. Ajuste a busca ou faça Invocações para conseguir unidades.",
 		Size = UDim2.fromScale(1, 0),
 		LayoutOrder = 2,
-		Render = function(item: any, holder: Frame, cardTrove: Trove.Trove)
+		Render = function(item: any, holder: Frame, tileTrove: Trove.Trove)
 			local entry = item :: Entry
-			local card = PixelComponents.UnitCard(holder, {
-				DefId = entry.DefId,
+			local tile = UnitTile.new(holder, {
 				Kind = entry.Kind,
+				DefId = entry.DefId,
 				Rarity = entry.Rarity,
-				Element = entry.Element,
-				Role = if entry.Role ~= "" then entry.Role else nil,
+				RarityRank = entry.RarityRank,
 				Level = entry.Level,
-				Count = if entry.Copies > 0 then entry.Copies else nil,
+				Copies = entry.Copies,
 				Locked = entry.Locked,
 				Equipped = entry.Equipped,
 				Awakened = entry.Awakened,
 				Shiny = entry.Shiny,
 				Selected = selectedUidFn() == entry.Uid,
+				Name = "Tile_" .. entry.Uid,
 				OnClick = function()
 					options.OnSelect(entry)
 				end,
 			})
-			cardTrove:Add(function()
-				card:Destroy()
+			tiles[entry.Uid] = tile
+			tileTrove:Add(function()
+				tiles[entry.Uid] = nil
+				tile:Destroy()
 			end)
 		end,
 	})
-	local pagerRoot = pager
-	if pagerRoot ~= nil then
-		New("UIFlexItem", { FlexMode = Enum.UIFlexMode.Fill }, pagerRoot.Root)
+	local gridHandle = pager
+	if gridHandle ~= nil then
+		New("UIFlexItem", { FlexMode = Enum.UIFlexMode.Fill }, gridHandle.Root)
 	end
 	trove:Add(function()
+		if searchThread ~= nil then
+			task.cancel(searchThread)
+			searchThread = nil
+		end
 		local current = pager
+		pager = nil
 		if current ~= nil then
 			current:Destroy()
 		end
@@ -366,25 +385,30 @@ function UnitBrowser.new(parent: Instance, trove: Trove.Trove, options: Options)
 	updateLabels()
 	rebuild(false)
 
-	handle = {
+	return {
 		Root = root,
-		Refresh = function()
-			rebuild(true)
+		Refresh = function(_self: Handle)
+			rebuild(true, true)
 		end,
-		SetKind = function(_self: Handle, newKind: Kind)
+		SetKind = function(_self: Handle, newKind: BrowseKind)
 			if kind == newKind then
 				return
 			end
 			kind = newKind
-			roleFilter = 0
+			roleFilter = nil
 			updateLabels()
 			rebuild(false)
+		end,
+		SetSelected = function(_self: Handle, _uid: string?)
+			applySelection()
 		end,
 		Visible = function()
 			return visible
 		end,
+		All = function()
+			return everything
+		end,
 	}
-	return handle
 end
 
 return UnitBrowser

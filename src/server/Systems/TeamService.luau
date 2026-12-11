@@ -47,6 +47,8 @@ export type BuiltTeam = {
 
 -- [BASE: calibrar no playtest] Parâmetros da taxa offline.
 local OFFLINE_EFFICIENCY = 0.5
+-- [Fase 4] XP offline a 10% do ativo (ouro segue em OFFLINE_EFFICIENCY).
+local OFFLINE_XP_EFFICIENCY = 0.10
 local ASSUMED_BATTLE_SECONDS = 45
 local MIN_POWER_RATIO = 0.25
 
@@ -199,7 +201,7 @@ local function computeOfflineRates(profile: Types.ProfileData): (number, number)
 	local factor = OFFLINE_EFFICIENCY * ratio / ASSUMED_BATTLE_SECONDS
 	local gold = (stageDef.RepeatReward.Gold or 0) * (1 + team.GoldBonus)
 	local xp = stageDef.RepeatReward.AccountXp or 0
-	return gold * factor, xp * factor
+	return gold * factor, xp * factor * (OFFLINE_XP_EFFICIENCY / OFFLINE_EFFICIENCY)
 end
 
 local function refreshOfflineRate(player: Player, profile: Types.ProfileData)
@@ -256,10 +258,19 @@ local function handleSetTeam(player: Player, request: NetworkSchema.SetTeamReque
 	for slot = 1, GameConstants.Team.HeroSlots do
 		heroUids[slot] = request.HeroUids[slot] or ""
 	end
+	-- Só uma troca real conta como ação manual para o Trust (reenviar o mesmo time não abre a janela).
+	local changed = profile.Team.PetUid ~= request.PetUid
+	for slot = 1, GameConstants.Team.HeroSlots do
+		if profile.Team.HeroUids[slot] ~= heroUids[slot] then
+			changed = true
+		end
+	end
 	profile.Team.HeroUids = heroUids
 	profile.Team.PetUid = request.PetUid
 
-	AntiAbuseService.RecordVerifiedAction(player, "SetTeam")
+	if changed then
+		AntiAbuseService.RecordVerifiedAction(player, "SetTeam")
+	end
 	DataService.PushSection(player, "Team")
 	GameEvents.TeamChanged:Fire(player)
 	refreshOfflineRate(player, profile)

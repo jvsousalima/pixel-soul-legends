@@ -9,11 +9,13 @@
 	- Quem aciona precisa de energia CHEIA (GameConstants.Duo.ActivatorEnergy); o parceiro, de pelo menos
 	  PartnerEnergyFraction * MaxEnergy. Os dois precisam estar vivos e poder agir.
 	  Silence NÃO aparece em DuoMember: o chamador (motor/HUD) já deve embutir "sem Silence" em `CanAct`.
-	- Cada parceiro golpeia com o PRÓPRIO ATK. PowerMultiplier (por golpe) = soma dos PowerMultiplier das
-	  duas Ultimates * GameConstants.Duo.PowerBonus (calculado aqui a partir do HeroCatalog, sem números
-	  mágicos). Duplas defensivas (Ultimates sem dano) usam o PowerMultiplier dos ataques básicos como base
-	  do golpe; duplas de aliados (Dome) não causam dano (PowerMultiplier = 0) e curam: HealMultiplier =
-	  soma das curas das duas Ultimates * PowerBonus.
+	- Cada parceiro golpeia UMA vez com o PRÓPRIO ATK. PowerMultiplier (por golpe) = soma dos PowerMultiplier
+	  das duas Ultimates * GameConstants.Duo.PowerBonus / 2 (calculado aqui a partir do HeroCatalog, sem
+	  números mágicos): o bônus vale no TOTAL, ou seja, os dois golpes somados rendem ~PowerBonus x a soma
+	  das duas Ultimates solo (com ATKs iguais). Duplas defensivas (Ultimates sem dano) usam o
+	  PowerMultiplier dos ataques básicos como base; duplas de aliados (Dome) não causam dano
+	  (PowerMultiplier = 0) e curam: HealMultiplier = soma das curas das duas Ultimates * PowerBonus
+	  (aplicada por cada parceiro).
 	- Forma despertada conta como o herói base: `HeroId` é sempre o id do HeroCatalog; ids terminados em
 	  "_awakened" são normalizados para a base por segurança.
 	- Prioridade = ordem de `DuoCatalog.All`. Herói em 2 duplas (Blaze Snap: Steam Eruption e Plasma
@@ -72,13 +74,15 @@ local function heroOf(heroId: string): Types.HeroDef
 	return def
 end
 
--- Poder por golpe: soma das Ultimates; sem dano nas Ultimates (dupla de tanques), usa os ataques básicos.
+-- Poder POR GOLPE: o bônus vale no total (2 golpes, um por parceiro), então divide a soma por 2.
+-- Soma das Ultimates; sem dano nas Ultimates (dupla de tanques), usa os ataques básicos.
+local STRIKES_PER_DUO = 2
 local function strikePower(heroA: Types.HeroDef, heroB: Types.HeroDef): number
 	local ultimatePower = heroA.Ultimate.PowerMultiplier + heroB.Ultimate.PowerMultiplier
 	if ultimatePower > 0 then
-		return ultimatePower * DUO.PowerBonus
+		return ultimatePower * DUO.PowerBonus / STRIKES_PER_DUO
 	end
-	return (heroA.Basic.PowerMultiplier + heroB.Basic.PowerMultiplier) * DUO.PowerBonus
+	return (heroA.Basic.PowerMultiplier + heroB.Basic.PowerMultiplier) * DUO.PowerBonus / STRIKES_PER_DUO
 end
 
 local function combinedHeal(heroA: Types.HeroDef, heroB: Types.HeroDef): number

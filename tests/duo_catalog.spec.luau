@@ -12,6 +12,7 @@ local EnemyCatalog = require("../src/shared/Constants/EnemyCatalog")
 local GameConstants = require("../src/shared/Constants/GameConstants")
 local HeroCatalog = require("../src/shared/Constants/HeroCatalog")
 local PetCatalog = require("../src/shared/Constants/PetCatalog")
+local Types = require("../src/shared/Types")
 
 local passed = 0
 local failed = 0
@@ -115,22 +116,30 @@ for _, def in { steam, plasma, aegis, eclipse } do
 	check(def.Id .. ": ofensiva interrompe", def.CanInterrupt and def.Target == "AllEnemies")
 end
 
--- PowerMultiplier = (soma das Ultimates) * PowerBonus, calculado dos heróis reais.
+-- PowerMultiplier por golpe = (soma das Ultimates) * PowerBonus / 2: o bônus vale no TOTAL (2 golpes).
 local bonus = GameConstants.Duo.PowerBonus
 local function ultPower(heroId: string): number
 	return HeroCatalog.ById[heroId].Ultimate.PowerMultiplier
 end
+local function sumPower(duo: Types.DuoUltimateDef): number
+	return ultPower(duo.HeroIds[1]) + ultPower(duo.HeroIds[2])
+end
+check("steam: poder = soma * bônus / 2", near(steam.PowerMultiplier, sumPower(steam) * bonus / 2))
+check("plasma: poder = soma * bônus / 2", near(plasma.PowerMultiplier, sumPower(plasma) * bonus / 2))
+check("eclipse: poder = soma * bônus / 2", near(eclipse.PowerMultiplier, sumPower(eclipse) * bonus / 2))
+for _, def in { steam, plasma, eclipse } do
+	check(
+		def.Id .. ": total dos 2 golpes = bônus * soma das Ultimates",
+		near(def.PowerMultiplier * 2, sumPower(def) * bonus)
+	)
+end
 check(
-	"steam: poder = soma * bônus",
-	near(steam.PowerMultiplier, (ultPower("cinder_apprentice") + ultPower("brine_guardian")) * bonus)
-)
-check(
-	"plasma: poder = soma * bônus",
-	near(plasma.PowerMultiplier, (ultPower("cinder_apprentice") + ultPower("lumen_cadet")) * bonus)
-)
-check(
-	"eclipse: poder = soma * bônus",
-	near(eclipse.PowerMultiplier, (ultPower("astral_arbiter") + ultPower("void_chronarch")) * bonus)
+	"aegis: total dos 2 golpes = bônus * soma dos básicos",
+	near(
+		aegis.PowerMultiplier * 2,
+		(HeroCatalog.ById.forge_warden.Basic.PowerMultiplier + HeroCatalog.ById.aurum_sentinel.Basic.PowerMultiplier)
+			* bonus
+	)
 )
 check(
 	"dome: cura = soma das curas * bônus",
@@ -143,14 +152,6 @@ check(
 	)
 )
 check("aegis: tanques usam os básicos como base", aegis.PowerMultiplier > 0)
-check(
-	"aegis: poder = soma dos básicos * bônus",
-	near(
-		aegis.PowerMultiplier,
-		(HeroCatalog.ById.forge_warden.Basic.PowerMultiplier + HeroCatalog.ById.aurum_sentinel.Basic.PowerMultiplier)
-			* bonus
-	)
-)
 
 -- ForHero (prioridade = ordem do catálogo; despertado conta como base).
 check("ForHero Blaze Snap = 2 duplas", #DuoCatalog.ForHero("cinder_apprentice") == 2)

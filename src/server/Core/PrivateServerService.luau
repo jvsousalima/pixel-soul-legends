@@ -14,6 +14,7 @@ local Players = game:GetService("Players")
 local Types = require("@game/ReplicatedStorage/Shared/Types")
 local NetworkSchema = require("@game/ReplicatedStorage/Shared/Modules/NetworkSchema")
 local ServiceTypes = require("../ServiceTypes")
+local AntiAbuseService = require("./AntiAbuseService") :: ServiceTypes.AntiAbuseServiceApi
 local DataService = require("./DataService")
 local NetworkService = require("./NetworkService")
 
@@ -62,10 +63,12 @@ local function start()
 			request: NetworkSchema.SetTrainingDummyRequest
 		): Types.Response<Types.PrivateServerView>
 			if not isPrivate then
+				AntiAbuseService.RecordInvalidState(player, "SetTrainingDummy:NotPrivate")
 				return NetworkSchema.Fail("RequirementNotMet", "disponível apenas em servidor privado")
 			end
 			local view = getView(player)
 			if not view.IsOwner then
+				AntiAbuseService.RecordInvalidState(player, "SetTrainingDummy:NotOwner")
 				return NetworkSchema.Fail("RequirementNotMet", "apenas o dono do servidor pode alterar")
 			end
 			if trainingDummyEnabled ~= request.Enabled then
