@@ -61,6 +61,9 @@ local raidProgressChanged: Signal.Signal<Types.RaidProgressView?> = Signal.new()
 local raidSummaryReceived: Signal.Signal<Types.RaidSummaryView> = Signal.new()
 local worldBossChanged: Signal.Signal<Types.WorldBossView> = Signal.new()
 local pvpResultReceived: Signal.Signal<Types.PvPResultView> = Signal.new()
+local guildChanged: Signal.Signal<Types.GuildView?> = Signal.new()
+local guildInvitesChanged: Signal.Signal<{ Types.GuildSummary }> = Signal.new()
+local guildInviteArrived: Signal.Signal<Types.GuildSummary> = Signal.new()
 
 -- [WAVE 2] Estado recebido por evento (a UI de modos também consulta o servidor por Request).
 local raidRoom: Types.RaidRoomView? = nil
@@ -82,6 +85,48 @@ local function admitsModeBattle(): boolean
 	})
 end
 local worldBoss: Types.WorldBossView? = nil
+
+-- [WAVE 3] Guilda e convites pendentes (evento GuildUpdate/GuildInviteReceived ou resposta de Request).
+local myGuild: Types.GuildView? = nil
+local guildInvites: { Types.GuildSummary } = {}
+
+local function applyMyGuild(view: Types.GuildView?)
+	myGuild = view
+	guildChanged:Fire(view)
+	if view ~= nil and #guildInvites > 0 then
+		-- Entrou numa guilda: os convites pendentes não valem mais.
+		guildInvites = {}
+		guildInvitesChanged:Fire(guildInvites)
+	end
+end
+
+local function setGuildInvites(invites: { Types.GuildSummary })
+	guildInvites = invites
+	guildInvitesChanged:Fire(guildInvites)
+end
+
+local function removeGuildInvite(guildId: string)
+	local kept: { Types.GuildSummary } = {}
+	for _, invite in guildInvites do
+		if invite.GuildId ~= guildId then
+			table.insert(kept, invite)
+		end
+	end
+	if #kept ~= #guildInvites then
+		setGuildInvites(kept)
+	end
+end
+
+local function onGuildInvite(summary: Types.GuildSummary)
+	local kept: { Types.GuildSummary } = { summary }
+	for _, invite in guildInvites do
+		if invite.GuildId ~= summary.GuildId and #kept < GameConstants.Guild.MaxPendingInvites then
+			table.insert(kept, invite)
+		end
+	end
+	setGuildInvites(kept)
+	guildInviteArrived:Fire(summary)
+end
 
 -- =====================================================================
 -- Perfil
@@ -510,6 +555,8 @@ local StateController: ClientTypes.StateControllerApi = {
 			worldBoss = view
 			worldBossChanged:Fire(view)
 		end)
+		NetworkClient.GuildUpdate:Connect(applyMyGuild)
+		NetworkClient.GuildInviteReceived:Connect(onGuildInvite)
 	end,
 
 	Start = function()
@@ -572,6 +619,15 @@ local StateController: ClientTypes.StateControllerApi = {
 	GetWorldBoss = function()
 		return worldBoss
 	end,
+	GetMyGuild = function()
+		return myGuild
+	end,
+	GetGuildInvites = function()
+		return guildInvites
+	end,
+	ApplyMyGuild = applyMyGuild,
+	SetGuildInvites = setGuildInvites,
+	RemoveGuildInvite = removeGuildInvite,
 
 	Ready = ready,
 	SectionChanged = sectionChanged,
@@ -589,6 +645,9 @@ local StateController: ClientTypes.StateControllerApi = {
 	RaidSummaryReceived = raidSummaryReceived,
 	WorldBossChanged = worldBossChanged,
 	PvPResultReceived = pvpResultReceived,
+	GuildChanged = guildChanged,
+	GuildInvitesChanged = guildInvitesChanged,
+	GuildInviteArrived = guildInviteArrived,
 }
 
 return StateController

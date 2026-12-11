@@ -147,6 +147,12 @@ local serviceEntries: { ServiceEntry } = {
 			return require("./Systems/PvPService")
 		end,
 	},
+	{
+		Name = "GuildService",
+		Load = function(): ServiceTypes.Service
+			return require("./Systems/GuildService")
+		end,
+	},
 	-- World (constrói lobby e arenas no Init, antes de qualquer perfil carregar)
 	{
 		Name = "ArenaBuilderService",

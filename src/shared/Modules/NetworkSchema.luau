@@ -63,6 +63,20 @@
 	  ClaimWorldBossReward-> Types.RewardBundle        -> Agente 3 (WorldBossService)
 	  GetPvPOverview      -> Types.PvPOverview         -> Agente 3 (PvPService)
 	  ChallengePvP        -> Types.BattleStartPacket   -> Agente 3 (PvPService; resultado via ServerEvent PvPResult)
+	  GetGuild            -> Types.GuildOverview       -> Agente 2 (GuildService) [WAVE 3]
+	  SearchGuilds        -> GuildSearchResult         -> Agente 2 (GuildService)
+	  CreateGuild         -> Types.GuildView           -> Agente 2 (GuildService; sink 50.000 Gold)
+	  JoinGuild           -> Types.GuildView           -> Agente 2 (GuildService; só guildas abertas)
+	  InviteToGuild       -> EmptyResult               -> Agente 2 (GuildService)
+	  RespondGuildInvite  -> Types.GuildView?          -> Agente 2 (GuildService)
+	  LeaveGuild          -> EmptyResult               -> Agente 2 (GuildService)
+	  SetGuildRole        -> Types.GuildView           -> Agente 2 (GuildService)
+	  KickGuildMember     -> Types.GuildView           -> Agente 2 (GuildService)
+	  SetGuildOpen        -> Types.GuildView           -> Agente 2 (GuildService)
+	  ContributeGuild     -> Types.GuildView           -> Agente 2 (GuildService)
+	  ClaimGuildMission   -> Types.RewardBundle        -> Agente 2 (GuildService)
+	  AttackGuildBoss     -> Types.BattleStartPacket   -> Agente 2 (GuildService)
+	  BuyGuildShopItem    -> Types.GuildView           -> Agente 2 (GuildService)
 	  EquipGear           -> EquipResult               -> Agente 3 (ProgressionService) [ETAPA 2]
 	  UnequipGear         -> EquipResult               -> Agente 3 (ProgressionService) [ETAPA 2]
 	  ReforgeGear         -> ReforgeResult             -> Agente 3 (ProgressionService) [ETAPA 2]
@@ -252,6 +266,62 @@ export type StartInfiniteRequest = {
 
 export type ChallengePvPRequest = {
 	OpponentUserId: number, -- 0 = oponente simulado
+	TxId: string,
+}
+
+-- [WAVE 3] Guildas. Nome/Tag são validados em formato aqui e filtrados (TextService) no servidor.
+export type GuildSearchResult = {
+	Guilds: { Types.GuildSummary },
+}
+
+export type SearchGuildsRequest = {
+	Query: string, -- "" = sugestões
+}
+
+export type CreateGuildRequest = {
+	Name: string,
+	Tag: string,
+	TxId: string,
+}
+
+export type GuildIdRequest = {
+	GuildId: string,
+}
+
+export type InviteToGuildRequest = {
+	UserId: number,
+}
+
+export type RespondGuildInviteRequest = {
+	GuildId: string,
+	Accept: boolean,
+}
+
+export type SetGuildRoleRequest = {
+	UserId: number,
+	Role: Types.GuildRole, -- só "Officer" ou "Member" (Leader não é atribuível)
+}
+
+export type KickGuildMemberRequest = {
+	UserId: number,
+}
+
+export type SetGuildOpenRequest = {
+	Open: boolean,
+}
+
+export type ContributeGuildRequest = {
+	Gold: number,
+	TxId: string,
+}
+
+export type ClaimGuildMissionRequest = {
+	MissionId: string,
+	TxId: string,
+}
+
+export type BuyGuildShopItemRequest = {
+	ItemId: string,
 	TxId: string,
 }
 
@@ -827,6 +897,154 @@ local function validateChallengePvP(payload: unknown): (ChallengePvPRequest?, st
 	return { OpponentUserId = userId, TxId = txId }, nil
 end
 
+local SEARCH_GUILDS_KEYS = keySet({ "Query" })
+local function validateSearchGuilds(payload: unknown): (SearchGuildsRequest?, string?)
+	local t = V.shape(payload, SEARCH_GUILDS_KEYS)
+	if t == nil then
+		return nil, "formato inválido"
+	end
+	local query = V.string(t.Query, 24)
+	if query == nil then
+		return nil, "campos inválidos"
+	end
+	return { Query = query }, nil
+end
+
+local CREATE_GUILD_KEYS = keySet({ "Name", "Tag", "TxId" })
+local function validateCreateGuild(payload: unknown): (CreateGuildRequest?, string?)
+	local t = V.shape(payload, CREATE_GUILD_KEYS)
+	if t == nil then
+		return nil, "formato inválido"
+	end
+	local name = V.string(t.Name, GameConstants.Guild.NameMaxLength)
+	local tag = V.string(t.Tag, GameConstants.Guild.TagMaxLength)
+	local txId = V.txId(t.TxId)
+	if name == nil or tag == nil or txId == nil then
+		return nil, "campos inválidos"
+	end
+	if #name < GameConstants.Guild.NameMinLength or #tag < GameConstants.Guild.TagMinLength then
+		return nil, "tamanho inválido"
+	end
+	if string.match(name, "^[%w ]+$") == nil or string.match(tag, "^[%w]+$") == nil then
+		return nil, "caracteres inválidos"
+	end
+	return { Name = name, Tag = string.upper(tag), TxId = txId }, nil
+end
+
+local GUILD_ID_KEYS = keySet({ "GuildId" })
+local function validateGuildId(payload: unknown): (GuildIdRequest?, string?)
+	local t = V.shape(payload, GUILD_ID_KEYS)
+	if t == nil then
+		return nil, "formato inválido"
+	end
+	local guildId = V.id(t.GuildId)
+	if guildId == nil then
+		return nil, "campos inválidos"
+	end
+	return { GuildId = guildId }, nil
+end
+
+local INVITE_GUILD_KEYS = keySet({ "UserId" })
+local function validateInviteToGuild(payload: unknown): (InviteToGuildRequest?, string?)
+	local t = V.shape(payload, INVITE_GUILD_KEYS)
+	if t == nil then
+		return nil, "formato inválido"
+	end
+	local userId = V.integer(t.UserId, 1, 9007199254740991)
+	if userId == nil then
+		return nil, "campos inválidos"
+	end
+	return { UserId = userId }, nil
+end
+
+local RESPOND_INVITE_KEYS = keySet({ "GuildId", "Accept" })
+local function validateRespondGuildInvite(payload: unknown): (RespondGuildInviteRequest?, string?)
+	local t = V.shape(payload, RESPOND_INVITE_KEYS)
+	if t == nil then
+		return nil, "formato inválido"
+	end
+	local guildId = V.id(t.GuildId)
+	local okAccept, accept = V.boolean(t.Accept)
+	if guildId == nil or not okAccept then
+		return nil, "campos inválidos"
+	end
+	return { GuildId = guildId, Accept = accept }, nil
+end
+
+local GUILD_ROLE_SET = keySet({ "Officer", "Member" })
+local SET_GUILD_ROLE_KEYS = keySet({ "UserId", "Role" })
+local function validateSetGuildRole(payload: unknown): (SetGuildRoleRequest?, string?)
+	local t = V.shape(payload, SET_GUILD_ROLE_KEYS)
+	if t == nil then
+		return nil, "formato inválido"
+	end
+	local userId = V.integer(t.UserId, 1, 9007199254740991)
+	local role = V.enum(t.Role, GUILD_ROLE_SET)
+	if userId == nil or role == nil then
+		return nil, "campos inválidos"
+	end
+	return { UserId = userId, Role = role :: Types.GuildRole }, nil
+end
+
+local SET_GUILD_OPEN_KEYS = keySet({ "Open" })
+local function validateSetGuildOpen(payload: unknown): (SetGuildOpenRequest?, string?)
+	local t = V.shape(payload, SET_GUILD_OPEN_KEYS)
+	if t == nil then
+		return nil, "formato inválido"
+	end
+	local okOpen, open = V.boolean(t.Open)
+	if not okOpen then
+		return nil, "campos inválidos"
+	end
+	return { Open = open }, nil
+end
+
+local CONTRIBUTE_GUILD_KEYS = keySet({ "Gold", "TxId" })
+local function validateContributeGuild(payload: unknown): (ContributeGuildRequest?, string?)
+	local t = V.shape(payload, CONTRIBUTE_GUILD_KEYS)
+	if t == nil then
+		return nil, "formato inválido"
+	end
+	local gold = V.integer(
+		t.Gold,
+		GameConstants.Guild.ContributionGoldPerPoint,
+		GameConstants.Guild.MaxContributionGoldPerRequest
+	)
+	local txId = V.txId(t.TxId)
+	if gold == nil or txId == nil then
+		return nil, "campos inválidos"
+	end
+	return { Gold = gold, TxId = txId }, nil
+end
+
+local CLAIM_GUILD_MISSION_KEYS = keySet({ "MissionId", "TxId" })
+local function validateClaimGuildMission(payload: unknown): (ClaimGuildMissionRequest?, string?)
+	local t = V.shape(payload, CLAIM_GUILD_MISSION_KEYS)
+	if t == nil then
+		return nil, "formato inválido"
+	end
+	local missionId = V.id(t.MissionId)
+	local txId = V.txId(t.TxId)
+	if missionId == nil or txId == nil then
+		return nil, "campos inválidos"
+	end
+	return { MissionId = missionId, TxId = txId }, nil
+end
+
+local BUY_GUILD_SHOP_KEYS = keySet({ "ItemId", "TxId" })
+local function validateBuyGuildShopItem(payload: unknown): (BuyGuildShopItemRequest?, string?)
+	local t = V.shape(payload, BUY_GUILD_SHOP_KEYS)
+	if t == nil then
+		return nil, "formato inválido"
+	end
+	local itemId = V.id(t.ItemId)
+	local txId = V.txId(t.TxId)
+	if itemId == nil or txId == nil then
+		return nil, "campos inválidos"
+	end
+	return { ItemId = itemId, TxId = txId }, nil
+end
+
 local LOCK_KEYS = keySet({ "Uid", "Locked" })
 local function validateLockUnit(payload: unknown): (LockUnitRequest?, string?)
 	local t = V.shape(payload, LOCK_KEYS)
@@ -1112,6 +1330,20 @@ local Requests = table.freeze({
 	ClaimWorldBossReward = request("ClaimWorldBossReward", limit(2, 0.2), true, validateTxOnly),
 	GetPvPOverview = request("GetPvPOverview", limit(4, 0.5), true, validateEmpty),
 	ChallengePvP = request("ChallengePvP", limit(2, 0.2), true, validateChallengePvP),
+	GetGuild = request("GetGuild", limit(4, 0.5), true, validateEmpty),
+	SearchGuilds = request("SearchGuilds", limit(4, 0.5), true, validateSearchGuilds),
+	CreateGuild = request("CreateGuild", limit(2, 0.1), true, validateCreateGuild),
+	JoinGuild = request("JoinGuild", limit(3, 0.2), true, validateGuildId),
+	InviteToGuild = request("InviteToGuild", limit(4, 0.5), true, validateInviteToGuild),
+	RespondGuildInvite = request("RespondGuildInvite", limit(4, 0.5), true, validateRespondGuildInvite),
+	LeaveGuild = request("LeaveGuild", limit(2, 0.1), true, validateEmpty),
+	SetGuildRole = request("SetGuildRole", limit(4, 0.5), true, validateSetGuildRole),
+	KickGuildMember = request("KickGuildMember", limit(4, 0.5), true, validateKickRaidMember),
+	SetGuildOpen = request("SetGuildOpen", limit(4, 0.5), true, validateSetGuildOpen),
+	ContributeGuild = request("ContributeGuild", limit(4, 1), true, validateContributeGuild),
+	ClaimGuildMission = request("ClaimGuildMission", limit(4, 1), true, validateClaimGuildMission),
+	AttackGuildBoss = request("AttackGuildBoss", limit(2, 0.2), true, validateTxOnly),
+	BuyGuildShopItem = request("BuyGuildShopItem", limit(4, 1), true, validateBuyGuildShopItem),
 	EquipGear = request("EquipGear", limit(8, 3), true, validateEquipGear),
 	UnequipGear = request("UnequipGear", limit(8, 3), true, validateGearTx),
 	ReforgeGear = request("ReforgeGear", limit(6, 2), true, validateGearTx),
@@ -1169,6 +1401,9 @@ local ServerEvents = table.freeze({
 	RaidSummary = serverEvent("RaidSummary"),
 	PvPResult = serverEvent("PvPResult"),
 	WorldBossUpdate = serverEvent("WorldBossUpdate"),
+	-- [WAVE 3] GuildUpdate -> GuildView? (nil = saiu/foi expulso); GuildInviteReceived -> GuildSummary.
+	GuildUpdate = serverEvent("GuildUpdate"),
+	GuildInviteReceived = serverEvent("GuildInviteReceived"),
 })
 
 -- Construtores de resposta (servidor) para manter o envelope consistente.

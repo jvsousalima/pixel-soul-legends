@@ -62,7 +62,6 @@ type BarSpec = {
 	Text: string,
 	Icon: string,
 	Action: InputActions.ActionName?,
-	Locked: boolean?,
 	CompactHidden: boolean?,
 	CompactText: string?,
 	OnClick: () -> (),
@@ -244,6 +243,7 @@ local function pendingTotalMore(): number
 	return (pendingCounts.QuestsLogin or 0)
 		+ (pendingCounts.BadgesIndex or 0)
 		+ math.max(0, pendingCounts.CodesOffline or 0)
+		+ (pendingCounts.Guild or 0)
 end
 
 local function updatePending()
@@ -258,7 +258,12 @@ local function updatePending()
 		BadgesIndex = Progress.ClaimableMilestones(view),
 		Shop = if Progress.VipDailyAvailable(view, now) then -1 else 0,
 		CodesOffline = if StateController.GetOffline() ~= nil then -1 else 0,
+		Guild = #StateController.GetGuildInvites(),
 	}
+	local guildPill = barPills.GUILD
+	if guildPill ~= nil then
+		guildPill:SetCount(pendingCounts.Guild or 0)
+	end
 	local shopPill = barPills.SHOP
 	if shopPill ~= nil then
 		shopPill:SetCount(pendingCounts.Shop or 0)
@@ -358,8 +363,8 @@ local function openMoreMenu()
 			PanelHints.RequestTeamKind("Pet")
 			PanelManager.Open("Team", { Replace = true })
 		end)
-		add("Guild (em breve)", "Crown", 0, function()
-			Toasts.Show("Info", "Guilda: em breve.")
+		add("Guild", "Crown", pendingCounts.Guild or 0, function()
+			PanelManager.Open("Guild", { Replace = true })
 		end)
 	end
 	add("Conquistas e Index", "Trophy", pendingCounts.BadgesIndex or 0, function()
@@ -388,7 +393,7 @@ end
 local function makeBarButton(parent: Instance, spec: BarSpec, order: number)
 	local handle = PixelComponents.PixelButton(parent, {
 		Text = "",
-		Variant = if spec.Locked then "Ghost" else "Secondary",
+		Variant = "Secondary",
 		Name = "Bar_" .. spec.Id,
 		Size = UDim2.fromOffset(96, 96),
 		MinHeight = 44,
@@ -464,11 +469,10 @@ local function barSpecs(): { BarSpec }
 		{
 			Id = "GUILD",
 			Text = "GUILD",
-			Icon = "Lock",
-			Locked = true,
+			Icon = "Crown",
 			CompactHidden = true,
 			OnClick = function()
-				Toasts.Show("Info", "Guilda: em breve.")
+				PanelManager.Toggle("Guild")
 			end,
 		},
 		{ Id = "MORE", Text = "MORE", Icon = "Book", OnClick = openMoreMenu },
@@ -2305,6 +2309,12 @@ function HUDController.Start()
 	end))
 	trove:Add(StateController.RaidSummaryReceived:Connect(ModesModals.ShowRaidSummary))
 	trove:Add(StateController.PvPResultReceived:Connect(ModesModals.ShowPvPResult))
+	trove:Add(StateController.GuildInvitesChanged:Connect(function()
+		updatePending()
+	end))
+	trove:Add(StateController.GuildInviteArrived:Connect(function(summary: Types.GuildSummary)
+		Toasts.Show("Info", `Convite de guilda: [{summary.Tag}] {summary.Name}.`)
+	end))
 	trove:Add(StateController.CombatEvent:Connect(onCombatEvent))
 	trove:Add(StateController.BattleEnded:Connect(function(view: BattleView, result: ClientTypes.BattleResultView)
 		showResult(view, result)

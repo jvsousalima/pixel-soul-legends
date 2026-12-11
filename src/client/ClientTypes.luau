@@ -97,6 +97,22 @@ export type NetworkClientApi = {
 	GetPvPOverview: () -> Response<Types.PvPOverview>,
 	ChallengePvP: (opponentUserId: number) -> Response<Types.BattleStartPacket>,
 
+	-- [WAVE 3] Guildas.
+	GetGuild: () -> Response<Types.GuildOverview>,
+	SearchGuilds: (query: string) -> Response<NetworkSchema.GuildSearchResult>,
+	CreateGuild: (name: string, tag: string) -> Response<Types.GuildView>,
+	JoinGuild: (guildId: string) -> Response<Types.GuildView>,
+	InviteToGuild: (userId: number) -> Response<NetworkSchema.EmptyResult>,
+	RespondGuildInvite: (guildId: string, accept: boolean) -> Response<Types.GuildView?>,
+	LeaveGuild: () -> Response<NetworkSchema.EmptyResult>,
+	SetGuildRole: (userId: number, role: Types.GuildRole) -> Response<Types.GuildView>,
+	KickGuildMember: (userId: number) -> Response<Types.GuildView>,
+	SetGuildOpen: (open: boolean) -> Response<Types.GuildView>,
+	ContributeGuild: (gold: number) -> Response<Types.GuildView>,
+	ClaimGuildMission: (missionId: string) -> Response<Types.RewardBundle>,
+	AttackGuildBoss: () -> Response<Types.BattleStartPacket>,
+	BuyGuildShopItem: (itemId: string) -> Response<Types.GuildView>,
+
 	-- Sem resposta, sem yield.
 	UseUltimate: (battleId: string, slot: number) -> (),
 	SendActivityPing: (inputCount: number) -> (),
@@ -114,6 +130,8 @@ export type NetworkClientApi = {
 	RaidSummary: Signal<Types.RaidSummaryView>,
 	PvPResult: Signal<Types.PvPResultView>,
 	WorldBossUpdate: Signal<Types.WorldBossView>,
+	GuildUpdate: Signal<Types.GuildView?>,
+	GuildInviteReceived: Signal<Types.GuildSummary>,
 }
 
 -- =====================================================================
@@ -195,6 +213,13 @@ export type StateControllerApi = {
 	GetRaidRoom: () -> Types.RaidRoomView?,
 	GetRaidProgress: () -> Types.RaidProgressView?, -- só enquanto há batalha de Raid
 	GetWorldBoss: () -> Types.WorldBossView?,
+	-- [WAVE 3] Guilda: último estado conhecido (evento GuildUpdate ou resposta de Request). Só leitura.
+	GetMyGuild: () -> Types.GuildView?,
+	GetGuildInvites: () -> { Types.GuildSummary },
+	-- A UI aplica aqui o GuildView que veio na resposta de um Request (nil = saiu da guilda).
+	ApplyMyGuild: (view: Types.GuildView?) -> (),
+	SetGuildInvites: (invites: { Types.GuildSummary }) -> (),
+	RemoveGuildInvite: (guildId: string) -> (),
 
 	Ready: Signal<>,
 	SectionChanged: Signal<Types.ProfileSection>,
@@ -216,6 +241,9 @@ export type StateControllerApi = {
 	RaidSummaryReceived: Signal<Types.RaidSummaryView>,
 	WorldBossChanged: Signal<Types.WorldBossView>,
 	PvPResultReceived: Signal<Types.PvPResultView>,
+	GuildChanged: Signal<Types.GuildView?>,
+	GuildInvitesChanged: Signal<{ Types.GuildSummary }>,
+	GuildInviteArrived: Signal<Types.GuildSummary>,
 }
 
 -- =====================================================================
@@ -303,6 +331,7 @@ export type PanelId =
 	| "Summon"
 	| "Forge"
 	| "Modes"
+	| "Guild"
 	| "BadgesIndex"
 	| "QuestsLogin"
 	| "Shop"

@@ -515,7 +515,27 @@ GameConstants.Mailbox = {
 
 GameConstants.Guild = {
 	MaxMembers = 30,
-	CreateCostGold = 50000,
+	MaxOfficers = 5,
+	CreateCostGold = 50000, -- sink
+	NameMinLength = 3,
+	NameMaxLength = 16,
+	TagMinLength = 2,
+	TagMaxLength = 4,
+	RejoinCooldownSeconds = 24 * 3600, -- anti hop de guilda (guardado no perfil)
+	-- Pontos de contribuição: 1 ponto por ContributionGoldPerPoint de ouro doado.
+	ContributionGoldPerPoint = 100,
+	MaxContributionGoldPerRequest = 1000000,
+	WeekSeconds = 7 * 86400,
+	MaxSearchResults = 12,
+	MaxPendingInvites = 5,
+	InviteExpirySeconds = 600,
+	-- Guild Boss diário: dano agregado dos membros; limite de entradas por jogador/dia no PERFIL.
+	BossEntriesPerDay = 1,
+	BossMaxHp = 4000000,
+	BossTimeLimitSeconds = 120,
+	BossPointsPerDamage = 20000, -- 1 ponto a cada N de dano causado
+	BossMaxPointsPerEntry = 150,
+	StoreName = "Guilds_v1",
 }
 
 -- =====================================================================
@@ -706,6 +726,11 @@ function GameConstants.NewProfileTemplate(): Types.ProfileData
 			JoinedAt = 0,
 			WeeklyContribution = 0,
 			ContributionWeekId = 0,
+			Points = 0,
+			BossDayKey = 0,
+			BossEntriesUsed = 0,
+			LeftAt = 0,
+			MissionClaims = {},
 		},
 		Modes = {
 			RaidDayKey = 0,

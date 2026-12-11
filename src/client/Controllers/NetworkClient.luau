@@ -73,6 +73,8 @@ local raidProgress: Signal.Signal<Types.RaidProgressView> = Signal.new()
 local raidSummary: Signal.Signal<Types.RaidSummaryView> = Signal.new()
 local pvpResult: Signal.Signal<Types.PvPResultView> = Signal.new()
 local worldBossUpdate: Signal.Signal<Types.WorldBossView> = Signal.new()
+local guildUpdate: Signal.Signal<Types.GuildView?> = Signal.new()
+local guildInviteReceived: Signal.Signal<Types.GuildSummary> = Signal.new()
 
 local function connect(spec: NetworkSchema.ServerEventSpec, signal: any)
 	local remote = findRemote(spec.Name)
@@ -102,6 +104,8 @@ local NetworkClient: ClientTypes.NetworkClientApi = {
 		connect(ServerEvents.RaidSummary, raidSummary)
 		connect(ServerEvents.PvPResult, pvpResult)
 		connect(ServerEvents.WorldBossUpdate, worldBossUpdate)
+		connect(ServerEvents.GuildUpdate, guildUpdate)
+		connect(ServerEvents.GuildInviteReceived, guildInviteReceived)
 	end,
 
 	GetInitialState = function()
@@ -244,6 +248,49 @@ local NetworkClient: ClientTypes.NetworkClientApi = {
 		return invoke(Requests.ChallengePvP.Name, { OpponentUserId = opponentUserId, TxId = newTxId() })
 	end,
 
+	GetGuild = function()
+		return invoke(Requests.GetGuild.Name, {})
+	end,
+	SearchGuilds = function(query)
+		return invoke(Requests.SearchGuilds.Name, { Query = query })
+	end,
+	CreateGuild = function(name, tag)
+		return invoke(Requests.CreateGuild.Name, { Name = name, Tag = tag, TxId = newTxId() })
+	end,
+	JoinGuild = function(guildId)
+		return invoke(Requests.JoinGuild.Name, { GuildId = guildId })
+	end,
+	InviteToGuild = function(userId)
+		return invoke(Requests.InviteToGuild.Name, { UserId = userId })
+	end,
+	RespondGuildInvite = function(guildId, accept)
+		return invoke(Requests.RespondGuildInvite.Name, { GuildId = guildId, Accept = accept })
+	end,
+	LeaveGuild = function()
+		return invoke(Requests.LeaveGuild.Name, {})
+	end,
+	SetGuildRole = function(userId, role)
+		return invoke(Requests.SetGuildRole.Name, { UserId = userId, Role = role })
+	end,
+	KickGuildMember = function(userId)
+		return invoke(Requests.KickGuildMember.Name, { UserId = userId })
+	end,
+	SetGuildOpen = function(open)
+		return invoke(Requests.SetGuildOpen.Name, { Open = open })
+	end,
+	ContributeGuild = function(gold)
+		return invoke(Requests.ContributeGuild.Name, { Gold = gold, TxId = newTxId() })
+	end,
+	ClaimGuildMission = function(missionId)
+		return invoke(Requests.ClaimGuildMission.Name, { MissionId = missionId, TxId = newTxId() })
+	end,
+	AttackGuildBoss = function()
+		return invoke(Requests.AttackGuildBoss.Name, { TxId = newTxId() })
+	end,
+	BuyGuildShopItem = function(itemId)
+		return invoke(Requests.BuyGuildShopItem.Name, { ItemId = itemId, TxId = newTxId() })
+	end,
+
 	UseUltimate = function(battleId, slot)
 		fire(NetworkSchema.ClientEvents.UseUltimate.Name, { BattleId = battleId, Slot = slot })
 	end,
@@ -263,6 +310,8 @@ local NetworkClient: ClientTypes.NetworkClientApi = {
 	RaidSummary = raidSummary,
 	PvPResult = pvpResult,
 	WorldBossUpdate = worldBossUpdate,
+	GuildUpdate = guildUpdate,
+	GuildInviteReceived = guildInviteReceived,
 }
 
 return NetworkClient

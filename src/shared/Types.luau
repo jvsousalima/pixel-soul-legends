@@ -711,6 +711,86 @@ export type GuildMembershipData = {
 	JoinedAt: number,
 	WeeklyContribution: number,
 	ContributionWeekId: number,
+	-- [WAVE 3] Tudo que impede abuso de entrar/sair vive no PERFIL do jogador (nunca só na guilda):
+	Points: number, -- pontos de contribuição gastáveis na Loja da Guilda
+	BossDayKey: number, -- floor(os.time()/86400) da última entrada no Guild Boss
+	BossEntriesUsed: number,
+	LeftAt: number, -- unix da última saída (cooldown GameConstants.Guild.RejoinCooldownSeconds)
+	MissionClaims: { [string]: number }, -- MissionId -> weekId já resgatado
+}
+
+export type GuildRole = "Leader" | "Officer" | "Member"
+
+export type GuildMemberView = {
+	UserId: number,
+	Name: string,
+	Role: GuildRole,
+	WeeklyContribution: number,
+	JoinedAt: number,
+	Online: boolean,
+}
+
+export type GuildMissionView = {
+	Id: string,
+	Name: string,
+	Description: string,
+	Target: number,
+	Progress: number, -- progresso agregado da guilda na semana
+	Claimed: boolean, -- resgatado por este jogador nesta semana
+	Reward: RewardBundle,
+}
+
+export type GuildBossView = {
+	Name: string,
+	MaxHp: number,
+	Hp: number,
+	MyDamage: number,
+	EntriesLeft: number,
+	DayKey: number,
+}
+
+export type GuildShopItemView = {
+	Id: string,
+	Name: string,
+	Description: string,
+	Cost: number, -- pontos de contribuição
+	Reward: RewardBundle?,
+	CrestId: string?, -- Crest Soulbound entregue pelo ProgressionService
+	CosmeticTitleId: string?,
+	Owned: boolean, -- itens únicos (cosmético) já comprados
+}
+
+export type GuildSummary = {
+	GuildId: string,
+	Name: string,
+	Tag: string,
+	MemberCount: number,
+	MaxMembers: number,
+	Open: boolean,
+}
+
+export type GuildView = {
+	GuildId: string,
+	Name: string,
+	Tag: string,
+	Open: boolean,
+	CreatedAt: number,
+	MemberCount: number,
+	MaxMembers: number,
+	MyRole: GuildRole,
+	Members: { GuildMemberView },
+	MyPoints: number,
+	WeekId: number,
+	Missions: { GuildMissionView },
+	Boss: GuildBossView,
+	Shop: { GuildShopItemView },
+}
+
+export type GuildOverview = {
+	MyGuild: GuildView?,
+	CreateCostGold: number,
+	Search: { GuildSummary }, -- sugestões (guildas abertas) quando sem guilda
+	PendingInvites: { GuildSummary },
 }
 
 -- [ETAPA 2] Mercado e trocas.
