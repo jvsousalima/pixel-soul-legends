@@ -33,6 +33,30 @@
 	  com o próprio ATK, os efeitos extras entram uma vez (pelo acionador) e só a combinada MANUAL com
 	  CanInterrupt interrompe o telegraph do chefe. No Auto a combinada tem prioridade sobre as solo
 	  (GameConstants.Duo.AutoPrefersDuo), dispara com Manual=false e NÃO interrompe.
+- Shield Break (Wave 2): Ultimate/combinada MANUAL com CanInterrupt contra um chefe com Shield ativo quebra o
+  escudo (evento StatusExpired/Shield), conta como Interrupt e dá o mesmo bônus de dano.
+
+GANCHOS GENÉRICOS (Wave 2: Raid Co-op e, a seguir, Infinito / World Boss / PvP). Nenhum altera batalhas que não
+os usam (ModeManagerService/Story continuam idênticos):
+  (a) BattleParams.External.OnAllyDamage(battleId, damage): dano EFETIVO (HP, depois do escudo, sem overkill) que os
+      aliados causaram a inimigos, acumulado e entregue UMA vez por passo de simulação (e antes do fim da
+      batalha). Serve para HP compartilhado (Raid/World Boss). Roda dentro do loop do engine: nunca dá yield.
+  (b) CombatEngine.Conclude(battleId, victory, reason): encerra de fora uma batalha EM ANDAMENTO com o resultado
+      pedido (Victory/Defeat/Timeout...). Dispara o mesmo fim de batalha (External.OnFinished, ou o sinal global
+      BattleFinished se não houver External) e o dono ainda precisa chamar FinalizeBattle. Com External, o
+      BattleFinished global NÃO dispara (o ModeManagerService ignora a batalha). false se não está Running.
+  (c) Override do chefe: o chamador monta o CombatantSetup do chefe com os Stats finais (HP/ATK/Speed). Depois da
+      criação: CombatEngine.SetBossPhase(battleId, { AttackBonus, SpeedBonus, BossTuning }) (Fase 2: AttackUp e
+      SpeedUp permanentes, visíveis como StatusApplied; Interrupt mais valioso), CombatEngine.ApplyExternalBossDamage
+      (dano de outros jogadores no HP local do chefe, evento StatusTick/Burn) e BattleParams.BossTuning / MaxTicks
+      (janela do Telegraph em ticks reais, bônus extra de Interrupt e de Interrupt por Ultimate Combinada, teto
+      de ticks da batalha).
+  (e) Ondas sem fim (Modo Infinito): External.NextWave(battleId, clearedWave) devolve a próxima onda (ou nil = Victory) e
+      BattleParams.WaveRecoverFraction cura os heróis vivos a cada onda. Sem NextWave nada muda.
+  (d) Times inimigos de heróis (PvP 4v4): Waves[1] pode ser um time arbitrário de até 4 CombatantSetup Kind "Hero"
+      (de TeamService.BuildCombatants: Stats finais, GearEffects, Team-Ups e Crest já embutidos). O lado inimigo
+      age sempre em Auto (Ultimates solo e Combinadas/Duo, passivas e efeitos de Gear). O PvP define as regras de
+      fim via CombatEngine.Conclude / External.OnFinished. Não inclua Pet no time inimigo.
 ]]
 
 local Players = game:GetService("Players")
@@ -55,6 +79,33 @@ type StatusApplication = Types.StatusApplication
 type TargetRule = Types.TargetRule
 type DuoUltimateDef = Types.DuoUltimateDef
 
+-- Ganchos (a)/(b): um dono externo (Raid, World Boss, PvP...) recebe o fim da batalha e o dano dos aliados.
+export type ExternalHooks = {
+	-- Fim da batalha (substitui o sinal global BattleFinished). O dono precisa chamar FinalizeBattle.
+	OnFinished: (summary: BattleSummary) -> (),
+	-- Dano efetivo causado a inimigos pelos aliados desde a última chamada (nunca dá yield).
+	OnAllyDamage: ((battleId: string, damage: number) -> ())?,
+	-- Ondas sem fim (Modo Infinito): chamado quando a onda `clearedWave` (índice 1-based desta batalha) foi vencida.
+	-- Retorna os inimigos da próxima onda (a batalha continua) ou nil para encerrar com Victory. Nunca dá yield.
+	NextWave: ((battleId: string, clearedWave: number) -> { CombatantSetup }?)?,
+}
+
+-- Gancho (c): ajustes de chefe/Interrupt. Campos nil = valor padrão de GameConstants.Combat.
+export type BossTuning = {
+	TelegraphWindowTicks: number?, -- ticks REAIS (1x) de janela do Telegraph
+	InterruptBonusExtra: number?, -- somado a InterruptDamageBonus
+	DuoInterruptBonusExtra: number?, -- somado só quando o Interrupt vem de uma Ultimate Combinada manual
+	-- Poison contra CHEFE usa min(HP máx., PoisonHpCap) como base: sem teto, o veneno (% do HP máx.) dissolveria
+	-- chefes de milhões de HP (Raid/World Boss) em segundos.
+	PoisonHpCap: number?,
+}
+
+export type BossPhaseTuning = {
+	AttackBonus: number, -- fração de ATK (AttackUp permanente nos chefes vivos)
+	SpeedBonus: number, -- fração de Speed (SpeedUp permanente nos chefes vivos)
+	BossTuning: BossTuning?, -- mescla sobre o BossTuning atual (campos nil mantêm o valor)
+}
+
 export type BattleParams = {
 	StageId: string,
 	ArenaThemeId: string,
@@ -68,6 +119,12 @@ export type BattleParams = {
 	IsEndless: boolean,
 	DummyResetTicks: number,
 	Seed: number?,
+	-- [Wave 2] Opcionais; ausentes = comportamento da campanha.
+	External: ExternalHooks?,
+	MaxTicks: number?, -- teto de ticks (nil = GameConstants.Combat.MaxTicksPerBattle)
+	BossTuning: BossTuning?,
+	-- Fração do HP máx. que cada herói VIVO recupera a cada nova onda (Modo Infinito; nil = 0, como a campanha).
+	WaveRecoverFraction: number?,
 }
 
 export type BattleSummary = {
@@ -153,6 +210,13 @@ type Battle = {
 	UltimatesUsed: number,
 	InterruptsLanded: number,
 	HeroDeaths: number,
+	-- [Wave 2] Ganchos: dano de aliados pendente, teto de ticks e ajustes de chefe.
+	AllyDamagePending: number,
+	MaxTicks: number,
+	TelegraphWindowTicks: number,
+	InterruptBonusExtra: number,
+	DuoInterruptBonusExtra: number,
+	PoisonHpCap: number,
 	State: "Running" | "Ended",
 	Victory: boolean,
 	Reason: string,
@@ -454,6 +518,9 @@ local function inflict(battle: Battle, target: Unit, amount: number): number
 			emit(battle, { Kind = "StatusExpired", Target = target.Slot, Effect = "Shield" })
 		end
 	end
+	if not target.IsAlly then
+		battle.AllyDamagePending += math.max(0, math.min(remaining, target.Hp))
+	end
 	target.Hp -= remaining
 	return remaining
 end
@@ -607,8 +674,12 @@ end
 
 -- Cancela o Telegraph de todo chefe carregando (atordoa, conta o Interrupt e emite `Interrupted`).
 -- Retorna o multiplicador de dano do golpe que interrompeu (1 se nada estava carregando).
-local function landInterrupt(battle: Battle, unit: Unit): number
+local function landInterrupt(battle: Battle, unit: Unit, viaDuo: boolean): number
 	local bonus = 1
+	local interruptBonus = 1 + COMBAT.InterruptDamageBonus + battle.InterruptBonusExtra
+	if viaDuo then
+		interruptBonus += battle.DuoInterruptBonusExtra
+	end
 	for _, enemy in battle.Enemies do
 		if enemy.Alive and enemy.ChargeLeft > 0 then
 			enemy.ChargeLeft = 0
@@ -617,7 +688,7 @@ local function landInterrupt(battle: Battle, unit: Unit): number
 				enemy.Cooldown = telegraph.CooldownTicks
 			end
 			battle.InterruptsLanded += 1
-			bonus = 1 + COMBAT.InterruptDamageBonus
+			bonus = interruptBonus
 			emit(battle, { Kind = "Interrupted", Source = enemy.Slot, By = unit.Slot })
 			applyStatus(
 				battle,
@@ -626,6 +697,13 @@ local function landInterrupt(battle: Battle, unit: Unit): number
 				{ Effect = "Stun", Chance = 1, DurationTicks = INTERRUPT_STUN_STEPS, Magnitude = 0 },
 				INTERRUPT_STUN_STEPS
 			)
+		end
+		-- Shield Break: o Interrupt manual também estoura o escudo de um chefe (Raid de Água).
+		if enemy.Alive and enemy.Setup.IsBoss and enemy.Statuses[SHIELD] ~= nil then
+			enemy.Statuses[SHIELD] = nil
+			emit(battle, { Kind = "StatusExpired", Target = enemy.Slot, Effect = "Shield" })
+			battle.InterruptsLanded += 1
+			bonus = interruptBonus
 		end
 	end
 	return bonus
@@ -642,7 +720,7 @@ local function castUltimate(battle: Battle, unit: Unit, skill: SkillDef, manual:
 
 	local bonus = 1
 	if manual and unit.IsAlly and skill.CanInterrupt and ENEMY_RULES[skill.Target] == true then
-		bonus = landInterrupt(battle, unit)
+		bonus = landInterrupt(battle, unit, false)
 	end
 	useSkill(battle, unit, skill, bonus)
 end
@@ -697,7 +775,9 @@ local function castDuo(battle: Battle, activator: Unit, partner: Unit, def: DuoU
 	activator.EnergyDirty = true
 	partner.Energy = 0
 	partner.EnergyDirty = true
-	battle.UltimatesUsed += 2
+	if activator.IsAlly then
+		battle.UltimatesUsed += 2
+	end
 	local preview = resolveTargets(battle, activator, def.Target)
 	emit(battle, {
 		Kind = "DuoUltimate",
@@ -711,7 +791,7 @@ local function castDuo(battle: Battle, activator: Unit, partner: Unit, def: DuoU
 	local bonus = 1
 	local mayInterrupt = manual or not GameConstants.Duo.InterruptManualOnly
 	if mayInterrupt and def.CanInterrupt and ENEMY_RULES[def.Target] == true then
-		bonus = landInterrupt(battle, activator)
+		bonus = landInterrupt(battle, activator, manual)
 	end
 	local strike, extra = duoSkills(def)
 	useSkill(battle, activator, strike, bonus)
@@ -723,9 +803,17 @@ end
 
 -- Membros da equipe no formato do DuoCatalog. `CanAct` embute "pode agir e não está silenciado"
 -- (Silence não existe em DuoMember) e, se `reserved` existir, exclui os slots já reservados na fila.
-local function duoMembers(battle: Battle, reserved: { [number]: boolean }?): { DuoCatalog.DuoMember }
+local function duoMembers(
+	battle: Battle,
+	reserved: { [number]: boolean }?,
+	enemySide: boolean?
+): { DuoCatalog.DuoMember }
 	local members: { DuoCatalog.DuoMember } = {}
-	for _, hero in battle.Heroes do
+	local side: { Unit } = if enemySide == true then battle.Enemies else battle.Heroes
+	for _, hero in side do
+		if hero.Setup.Kind ~= "Hero" then
+			continue
+		end
 		table.insert(members, {
 			Slot = hero.Slot,
 			HeroId = hero.Setup.DefId,
@@ -769,7 +857,7 @@ local function beginTelegraph(battle: Battle, unit: Unit, skill: SkillDef)
 	-- Janela em TEMPO REAL: ChargeLeft conta ticks do loop central (1 decremento por tick, em qualquer
 	-- velocidade). WindowTicks do evento Telegraph também são ticks reais: o cliente multiplica por
 	-- GameConstants.Combat.TickSeconds para obter segundos (2 s por padrão).
-	unit.ChargeLeft = COMBAT.DefaultTelegraphWindowTicks
+	unit.ChargeLeft = battle.TelegraphWindowTicks
 	emit(battle, { Kind = "Telegraph", Source = unit.Slot, SkillId = skill.Id, WindowTicks = unit.ChargeLeft })
 end
 
@@ -802,9 +890,34 @@ local function starsFor(deaths: number): number
 	return 1
 end
 
+-- Entrega o dano de aliados acumulado ao dono externo (gancho a). Pode encerrar a batalha (Conclude).
+local function flushAllyDamage(battle: Battle)
+	local pending = battle.AllyDamagePending
+	if pending <= 0 then
+		return
+	end
+	battle.AllyDamagePending = 0
+	local external = battle.Params.External
+	if external == nil or external.OnAllyDamage == nil then
+		return
+	end
+	local callback = external.OnAllyDamage :: (string, number) -> ()
+	local ok, err = pcall(function(): string?
+		callback(battle.Id, pending)
+		return nil
+	end)
+	if not ok then
+		warn(string.format("[CombatEngine] OnAllyDamage falhou na batalha %s: %s", battle.Id, tostring(err)))
+	end
+end
+
 local function endBattle(battle: Battle, victory: boolean, reason: string)
 	if battle.State ~= "Running" then
 		return
+	end
+	flushAllyDamage(battle)
+	if battle.State ~= "Running" then
+		return -- o dono concluiu a batalha dentro do gancho
 	end
 	battle.State = "Ended"
 	battle.Victory = victory
@@ -822,7 +935,18 @@ local function endBattle(battle: Battle, victory: boolean, reason: string)
 		WavesCleared = if victory then battle.TotalWaves else math.max(0, battle.Wave - 1),
 		Reason = reason,
 	}
-	CombatEngine.BattleFinished:Fire(summary)
+	local external = battle.Params.External
+	if external ~= nil then
+		local ok, err = pcall(function(): string?
+			external.OnFinished(summary)
+			return nil
+		end)
+		if not ok then
+			warn(string.format("[CombatEngine] OnFinished falhou na batalha %s: %s", battle.Id, tostring(err)))
+		end
+	else
+		CombatEngine.BattleFinished:Fire(summary)
+	end
 end
 
 local function spawnWave(battle: Battle, waveIndex: number)
@@ -838,9 +962,39 @@ local function spawnWave(battle: Battle, waveIndex: number)
 		local unit = newUnit(setup, FIRST_ENEMY_SLOT + index - 1, false, true)
 		battle.Units[unit.Slot] = unit
 		table.insert(enemies, unit)
+		if unit.BurnValue > 0 then
+			battle.HasGearBurn = true
+		end
+		if unit.SpeedAuraValue > 0 then
+			battle.HasSpeedAura = true
+		end
 	end
 	battle.Enemies = enemies
 	battle.Wave = waveIndex
+end
+
+-- [Gancho a] Ondas sem fim: pede ao dono a próxima onda (anexada a Params.Waves). false = sem mais ondas.
+local function requestNextWave(battle: Battle): boolean
+	local external = battle.Params.External
+	if external == nil or external.NextWave == nil then
+		return false
+	end
+	local provider = external.NextWave :: (string, number) -> { CombatantSetup }?
+	local ok, setups = pcall(function(): { CombatantSetup }?
+		return provider(battle.Id, battle.Wave)
+	end)
+	if not ok then
+		warn(string.format("[CombatEngine] NextWave falhou na batalha %s: %s", battle.Id, tostring(setups)))
+		return false
+	end
+	if setups == nil or #setups < 1 or battle.State ~= "Running" then
+		return false
+	end
+	-- Poda a onda já vencida (os inimigos dela já viraram Units): o array não cresce sem limite em corridas longas.
+	battle.Params.Waves[battle.Wave] = {}
+	table.insert(battle.Params.Waves, setups)
+	battle.TotalWaves = #battle.Params.Waves
+	return true
 end
 
 -- Retorna true se a batalha terminou ou uma transição de onda começou (o passo deve parar).
@@ -856,7 +1010,7 @@ local function checkEnd(battle: Battle): boolean
 		return true
 	end
 	if not battle.Params.IsEndless and not anyAlive(battle.Enemies) then
-		if battle.Wave < battle.TotalWaves then
+		if battle.Wave < battle.TotalWaves or requestNextWave(battle) then
 			battle.WaveTransition = WAVE_TRANSITION_STEPS
 		else
 			endBattle(battle, true, "Victory")
@@ -891,7 +1045,8 @@ local function tickStatuses(battle: Battle, units: { Unit })
 					settleDeath(battle, unit)
 				elseif effectId == "Poison" then
 					local factor = if unit.Setup.IsBoss then CombatMath.Tuning.BossPoisonFactor else 1
-					local amount = math.max(1, math.floor(status.Magnitude * unit.MaxHp * factor))
+					local hpBasis = if unit.Setup.IsBoss then math.min(unit.MaxHp, battle.PoisonHpCap) else unit.MaxHp
+					local amount = math.max(1, math.floor(status.Magnitude * hpBasis * factor))
 					local dealt = inflict(battle, unit, amount)
 					emit(battle, { Kind = "StatusTick", Target = unit.Slot, Effect = effectId, Amount = dealt })
 					settleDeath(battle, unit)
@@ -921,16 +1076,13 @@ local function tickStatuses(battle: Battle, units: { Unit })
 	end
 end
 
--- Gear BurnAoe: pulso em todos os inimigos vivos a cada StatusIntervalTicks passos (sem RNG).
-local function tickGearBurn(battle: Battle)
-	if not battle.HasGearBurn or battle.Tick % CombatMath.Tuning.StatusIntervalTicks ~= 0 then
-		return
-	end
+-- Gear BurnAoe: pulso em todos os adversários vivos a cada StatusIntervalTicks passos (sem RNG).
+local function burnPulse(battle: Battle, carriers: { Unit }, victims: { Unit })
 	-- Teto de EQUIPE: soma dos portadores vivos num único pulso; acima do teto BurnAoe o total é reduzido
 	-- proporcionalmente (Value total <= GearEffectCaps.BurnAoe).
 	local totalValue = 0
 	local totalDamage = 0
-	for _, hero in battle.Heroes do
+	for _, hero in carriers do
 		if hero.Alive and hero.BurnValue > 0 then
 			totalValue += hero.BurnValue
 			totalDamage += hero.BurnValue * effectiveAttack(hero)
@@ -944,20 +1096,29 @@ local function tickGearBurn(battle: Battle)
 		totalDamage *= cap / totalValue
 	end
 	local amount = math.max(1, math.floor(totalDamage))
-	for _, enemy in livingOf(battle.Enemies) do
-		local dealt = inflict(battle, enemy, amount)
-		emit(battle, { Kind = "StatusTick", Target = enemy.Slot, Effect = "Burn", Amount = dealt })
-		settleDeath(battle, enemy)
+	for _, victim in livingOf(victims) do
+		local dealt = inflict(battle, victim, amount)
+		emit(battle, { Kind = "StatusTick", Target = victim.Slot, Effect = "Burn", Amount = dealt })
+		settleDeath(battle, victim)
 	end
 end
 
--- Gear SpeedAura: multiplicador de Speed dos heróis (1 sem aura). A aura vale enquanto o portador vive.
+local function tickGearBurn(battle: Battle)
+	if not battle.HasGearBurn or battle.Tick % CombatMath.Tuning.StatusIntervalTicks ~= 0 then
+		return
+	end
+	burnPulse(battle, battle.Heroes, battle.Enemies)
+	burnPulse(battle, battle.Enemies, battle.Heroes)
+end
+
+-- Gear SpeedAura: multiplicador de Speed dos heróis de cada lado (1 sem aura). Vale enquanto o portador vive.
 local function speedAuraMultiplier(battle: Battle, unit: Unit): number
-	if not battle.HasSpeedAura or not unit.IsAlly or unit.Setup.Kind ~= "Hero" then
+	if not battle.HasSpeedAura or unit.Setup.Kind ~= "Hero" then
 		return 1
 	end
 	local bonus = 0
-	for _, hero in battle.Heroes do
+	local side: { Unit } = if unit.IsAlly then battle.Heroes else battle.Enemies
+	for _, hero in side do
 		if hero.Alive then
 			bonus += hero.SpeedAuraValue
 		end
@@ -970,9 +1131,11 @@ local function actUnit(battle: Battle, unit: Unit)
 	local ultimate = setup.Ultimate
 	local silenced = unit.Statuses[SILENCE] ~= nil
 	if setup.Kind == "Hero" then
-		if battle.Auto and ultimate ~= nil and unit.Energy >= ultimate.EnergyCost and not silenced then
+		-- Time inimigo de heróis (PvP) age sempre em Auto.
+		local autoCast = battle.Auto or not unit.IsAlly
+		if autoCast and ultimate ~= nil and unit.Energy >= ultimate.EnergyCost and not silenced then
 			if GameConstants.Duo.AutoPrefersDuo then
-				local duo, partnerSlot = DuoCatalog.Resolve(unit.Slot, duoMembers(battle, nil))
+				local duo, partnerSlot = DuoCatalog.Resolve(unit.Slot, duoMembers(battle, nil, not unit.IsAlly))
 				local partner = if partnerSlot ~= nil then battle.Units[partnerSlot] else nil
 				if duo ~= nil and partner ~= nil then
 					castDuo(battle, unit, partner, duo, false)
@@ -1049,8 +1212,8 @@ local function processManualQueue(battle: Battle)
 	end
 end
 
-local function applyPassives(battle: Battle)
-	for _, unit in battle.Heroes do
+local function applyPassives(battle: Battle, units: { Unit })
+	for _, unit in units do
 		local passive = unit.Setup.Passive
 		if passive ~= nil then
 			local targets = resolveTargets(battle, unit, passive.Target)
@@ -1064,8 +1227,8 @@ local function applyPassives(battle: Battle)
 end
 
 -- Gear StartShield: Shield de Value x HP máx. no início da batalha (dura a batalha toda ou até quebrar).
-local function applyGearStartEffects(battle: Battle)
-	for _, hero in battle.Heroes do
+local function applyGearStartEffects(battle: Battle, units: { Unit })
+	for _, hero in units do
 		if hero.ShieldValue > 0 then
 			local pool = math.floor(hero.MaxHp * hero.ShieldValue)
 			if pool > 0 then
@@ -1093,11 +1256,31 @@ local function applyGearStartEffects(battle: Battle)
 	end
 end
 
+-- WaveRecoverFraction (Modo Infinito): cura os heróis vivos a cada nova onda (evento Heal repõe a barra no cliente).
+local function recoverHeroes(battle: Battle)
+	local fraction = battle.Params.WaveRecoverFraction
+	if fraction == nil or fraction <= 0 then
+		return
+	end
+	for _, hero in battle.Heroes do
+		if hero.Alive then
+			local healed = math.min(math.floor(hero.MaxHp * fraction), math.floor(hero.MaxHp - hero.Hp))
+			if healed > 0 then
+				hero.Hp += healed
+				emit(battle, { Kind = "Heal", Source = hero.Slot, Target = hero.Slot, Amount = healed })
+			end
+		end
+	end
+end
+
 local function runStepPhases(battle: Battle)
 	if battle.WaveTransition > 0 then
 		battle.WaveTransition -= 1
 		if battle.WaveTransition == 0 then
 			spawnWave(battle, battle.Wave + 1)
+			recoverHeroes(battle)
+			applyPassives(battle, battle.Enemies)
+			applyGearStartEffects(battle, battle.Enemies)
 			local snapshots: { Types.CombatantSnapshot } = {}
 			for _, enemy in battle.Enemies do
 				table.insert(snapshots, snapshot(enemy))
@@ -1210,11 +1393,15 @@ local function simulateStep(battle: Battle)
 		return
 	end
 	battle.Tick += 1
-	if not battle.Params.IsEndless and battle.Tick >= COMBAT.MaxTicksPerBattle then
+	if not battle.Params.IsEndless and battle.Tick >= battle.MaxTicks then
 		endBattle(battle, false, "Timeout")
 		return
 	end
 	runStepPhases(battle)
+	flushAllyDamage(battle)
+	if battle.State ~= "Running" then
+		return
+	end
 	-- Energia dos heróis: um evento por herói alterado no passo.
 	for _, unit in battle.Heroes do
 		if unit.EnergyDirty then
@@ -1473,6 +1660,14 @@ function CombatEngine.CreateBattle(player: Player, params: BattleParams): (strin
 		UltimatesUsed = 0,
 		InterruptsLanded = 0,
 		HeroDeaths = 0,
+		AllyDamagePending = 0,
+		MaxTicks = if params.MaxTicks ~= nil
+			then math.max(1, math.floor(params.MaxTicks))
+			else COMBAT.MaxTicksPerBattle,
+		TelegraphWindowTicks = COMBAT.DefaultTelegraphWindowTicks,
+		InterruptBonusExtra = 0,
+		DuoInterruptBonusExtra = 0,
+		PoisonHpCap = math.huge,
 		State = "Running",
 		Victory = false,
 		Reason = "",
@@ -1507,9 +1702,21 @@ function CombatEngine.CreateBattle(player: Player, params: BattleParams): (strin
 		end
 	end
 
+	local bossTuning = params.BossTuning
+	if bossTuning ~= nil then
+		battle.TelegraphWindowTicks =
+			math.max(1, math.floor(bossTuning.TelegraphWindowTicks or battle.TelegraphWindowTicks))
+		battle.InterruptBonusExtra = bossTuning.InterruptBonusExtra or 0
+		battle.DuoInterruptBonusExtra = bossTuning.DuoInterruptBonusExtra or 0
+		battle.PoisonHpCap = bossTuning.PoisonHpCap or math.huge
+	end
+
 	spawnWave(battle, 1)
-	applyPassives(battle)
-	applyGearStartEffects(battle)
+	applyPassives(battle, battle.Heroes)
+	applyGearStartEffects(battle, battle.Heroes)
+	-- Time inimigo de heróis (PvP): passivas e efeitos de início também valem do lado inimigo.
+	applyPassives(battle, battle.Enemies)
+	applyGearStartEffects(battle, battle.Enemies)
 	battle.StartPacket = buildStartPacket(battle)
 
 	battles[id] = battle
@@ -1620,6 +1827,110 @@ function CombatEngine.Stop(battleId: string, reason: string): boolean
 end
 
 CombatEngine.FinalizeBattle = finalizeBattle
+
+-- [Gancho b] Encerra de fora uma batalha EM ANDAMENTO com o resultado pedido. Retorna false se não está Running.
+function CombatEngine.Conclude(battleId: string, victory: boolean, reason: string): boolean
+	local battle = battles[battleId]
+	if battle == nil or battle.State ~= "Running" then
+		return false
+	end
+	endBattle(battle, victory, reason)
+	return true
+end
+
+-- true se a batalha tem dono externo (Raid/World Boss/PvP): o ModeManagerService só repassa Ultimate/Retreat.
+function CombatEngine.IsExternal(battleId: string): boolean
+	local battle = battles[battleId]
+	return battle ~= nil and battle.Params.External ~= nil
+end
+
+local function firstBoss(battle: Battle): Unit?
+	for _, enemy in battle.Enemies do
+		if enemy.Alive and enemy.Setup.IsBoss then
+			return enemy
+		end
+	end
+	return nil
+end
+
+-- [Gancho c] HP atual e máximo do chefe vivo (nil sem chefe vivo).
+function CombatEngine.GetBossHp(battleId: string): (number?, number?)
+	local battle = battles[battleId]
+	if battle == nil then
+		return nil, nil
+	end
+	local boss = firstBoss(battle)
+	if boss == nil then
+		return nil, nil
+	end
+	return boss.Hp, boss.MaxHp
+end
+
+-- [Gancho c] Dano causado por OUTROS jogadores ao mesmo chefe (HP compartilhado): reduz o HP local do chefe
+-- (ignora o escudo local, o dano já foi calculado no combate de origem) e emite StatusTick/Burn para o cliente.
+-- Retorna o dano aplicado (0 se a batalha não está rodando ou não há chefe vivo).
+function CombatEngine.ApplyExternalBossDamage(battleId: string, amount: number): number
+	local battle = battles[battleId]
+	if battle == nil or battle.State ~= "Running" or amount ~= amount or amount <= 0 then
+		return 0
+	end
+	local boss = firstBoss(battle)
+	if boss == nil then
+		return 0
+	end
+	local applied = math.min(math.floor(amount), math.max(0, math.ceil(boss.Hp) - 1))
+	if applied <= 0 then
+		return 0
+	end
+	-- Nunca mata o chefe local: quem encerra a raid é o dono (Conclude), evitando vitória local antecipada.
+	boss.Hp -= applied
+	emit(battle, { Kind = "StatusTick", Target = boss.Slot, Effect = "Burn", Amount = applied })
+	return applied
+end
+
+-- [Gancho c] Fase 2 do chefe: AttackUp/SpeedUp permanentes (visíveis como StatusApplied) e ajustes de Interrupt.
+-- Retorna false se a batalha não está rodando.
+function CombatEngine.SetBossPhase(battleId: string, tuning: BossPhaseTuning): boolean
+	local battle = battles[battleId]
+	if battle == nil or battle.State ~= "Running" then
+		return false
+	end
+	for _, enemy in battle.Enemies do
+		if enemy.Alive and enemy.Setup.IsBoss then
+			if tuning.AttackBonus > 0 then
+				applyStatus(
+					battle,
+					enemy,
+					enemy,
+					{ Effect = "AttackUp", Chance = 1, DurationTicks = battle.MaxTicks, Magnitude = tuning.AttackBonus },
+					battle.MaxTicks
+				)
+			end
+			if tuning.SpeedBonus > 0 then
+				applyStatus(
+					battle,
+					enemy,
+					enemy,
+					{ Effect = "SpeedUp", Chance = 1, DurationTicks = battle.MaxTicks, Magnitude = tuning.SpeedBonus },
+					battle.MaxTicks
+				)
+			end
+		end
+	end
+	local extra = tuning.BossTuning
+	if extra ~= nil then
+		if extra.TelegraphWindowTicks ~= nil then
+			battle.TelegraphWindowTicks = math.max(1, math.floor(extra.TelegraphWindowTicks))
+		end
+		if extra.InterruptBonusExtra ~= nil then
+			battle.InterruptBonusExtra = extra.InterruptBonusExtra
+		end
+		if extra.DuoInterruptBonusExtra ~= nil then
+			battle.DuoInterruptBonusExtra = extra.DuoInterruptBonusExtra
+		end
+	end
+	return true
+end
 
 -- Quantidade de batalhas ativas (monitoramento/testes).
 function CombatEngine.GetActiveCount(): number

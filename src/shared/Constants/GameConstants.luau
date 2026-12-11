@@ -266,6 +266,77 @@ GameConstants.CrestSystem = {
 }
 
 -- =====================================================================
+-- Modos de endgame [ETAPA 2 / BALANCEAMENTO]
+-- =====================================================================
+
+GameConstants.Raid = {
+	RaidIds = { "ember_sanctum", "tide_abyss", "eclipse_throne" },
+	DifficultyOrder = { "Normal", "Hard", "Nightmare", "Abyss" },
+	EntriesPerDay = 5, -- compartilhado entre todas as raids; salvo em Profile.Modes (anti-reset VIP)
+	MaxMembers = 4,
+	MinMembers = 1,
+	-- Nível de conta mínimo por dificuldade (além de vencer a anterior na mesma raid).
+	MinAccountLevel = { Normal = 20, Hard = 30, Nightmare = 45, Abyss = 60 },
+	-- HP do chefe = BossHpBase[dif] * (1 + HpPerExtraMember * (membros - 1)).
+	BossHpBase = { Normal = 60000, Hard = 180000, Nightmare = 520000, Abyss = 1500000 },
+	HpPerExtraMember = 0.85,
+	BossAttackMultiplier = { Normal = 1.0, Hard = 1.4, Nightmare = 1.9, Abyss = 2.6 },
+	Phase2HpFraction = 0.5,
+	Phase2AttackBonus = 0.35,
+	Phase2SpeedBonus = 0.2,
+	TimeLimitSeconds = 240, -- derrota se o chefe sobreviver
+	-- Anti-leech: recompensa só com >= MinDamageSharePercent do dano proporcional (100/membros * fator) OU tempo ativo.
+	MinDamageSharePercent = 5,
+	MvpGoldBonus = 0.25,
+	ReadyCountdownSeconds = 3,
+	RoomIdleTimeoutSeconds = 300,
+	ProgressReplicationSeconds = 0.5,
+	MaxRoomsListed = 12,
+}
+
+GameConstants.Infinite = {
+	CheckpointEvery = 10,
+	BadgeWave = 50,
+	-- Escalonamento por onda W: HP/ATK dos inimigos * (1 + ScalePerWave * W) ^ ScaleExponent.
+	ScalePerWave = 0.06,
+	ScaleExponent = 1.15,
+	BossEvery = 10,
+	-- Recompensa por onda concluída (ouro) e a cada checkpoint (shards + chance de Crest).
+	GoldPerWaveBase = 250,
+	GoldPerWaveGrowth = 1.04,
+	ShardsPerCheckpoint = 8,
+	CrestChancePerCheckpoint = 0.1,
+}
+
+GameConstants.WorldBoss = {
+	CycleSeconds = 3600, -- ciclo baseado em os.time()
+	ActiveSeconds = 1200, -- ativo nos primeiros 20 min de cada hora
+	BossMaxHp = 50000000,
+	-- Teto anti-exploit: dano máximo creditado por jogador por tick de sincronização.
+	MaxDamagePerSync = 250000,
+	SyncSeconds = 5,
+	-- Tiers de recompensa por dano acumulado do jogador no ciclo.
+	Tiers = {
+		{ Name = "Bronze", MinDamage = 20000, Gold = 8000, MarketShards = 10 },
+		{ Name = "Silver", MinDamage = 150000, Gold = 25000, MarketShards = 30 },
+		{ Name = "Gold", MinDamage = 600000, Gold = 70000, MarketShards = 80 },
+		{ Name = "Mythic", MinDamage = 2000000, Gold = 180000, MarketShards = 200 },
+	},
+	MemoryStoreMap = "WorldBoss_v1",
+}
+
+GameConstants.PvP = {
+	TeamSize = 4,
+	DailyRewardedWins = 10,
+	OpponentCooldownSeconds = 1800, -- mesmo oponente só rende recompensa a cada 30 min
+	WinGold = 1500,
+	WinMarketShards = 2,
+	LossGold = 300,
+	TimeLimitSeconds = 120,
+	MaxOpponentsListed = 8,
+}
+
+-- =====================================================================
 -- Gacha [BALANCEAMENTO + COMPLIANCE]
 -- =====================================================================
 
@@ -635,6 +706,20 @@ function GameConstants.NewProfileTemplate(): Types.ProfileData
 			JoinedAt = 0,
 			WeeklyContribution = 0,
 			ContributionWeekId = 0,
+		},
+		Modes = {
+			RaidDayKey = 0,
+			RaidEntriesUsed = 0,
+			RaidBestDifficulty = {},
+			RaidCooldownUntil = {},
+			InfiniteCheckpointWave = 0,
+			InfiniteBestWave = 0,
+			WorldBossCycleId = 0,
+			WorldBossDamage = 0,
+			WorldBossClaimedCycle = 0,
+			PvPDayKey = 0,
+			PvPRewardedToday = 0,
+			PvPLastOpponent = {},
 		},
 		Market = {
 			ActiveListingIds = {},

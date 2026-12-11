@@ -46,6 +46,8 @@ local PanelHints = require("./PanelHints")
 local LayoutMath = require("./LayoutMath")
 local TeamMath = require("./TeamMath")
 local ComboIndicatorLogic = require("./ComboIndicatorLogic")
+local RaidHud = require("./RaidHud")
+local ModesModals = require("./ModesModals")
 
 type BattleView = ClientTypes.BattleView
 type MenuSpec = {
@@ -123,6 +125,7 @@ local SMALL_MENU: { MenuSpec } = {
 }
 
 local TOP_CENTER_W = 520
+local closedForRoom = ""
 local SIDE_GAP = 6
 local SUMMON_W = 230
 local ULT_WIDTH = 150
@@ -1279,7 +1282,8 @@ local function updateBoss()
 			end
 		end
 	end
-	if boss == nil then
+	-- Em Raid, a barra de HP da Raid (RaidHud) ocupa o lugar da barra do chefe.
+	if boss == nil or RaidHud.IsActive() then
 		frame.Visible = false
 		return
 	end
@@ -1950,6 +1954,7 @@ function HUDController.Mount(root: Frame)
 	battleRoot = battle
 	buildTop(battle)
 	buildBoss(battle)
+	RaidHud.Mount(battle)
 	local ultBar: Frame = New("Frame", {
 		Name = "Ultimates",
 		BackgroundTransparency = 1,
@@ -2284,6 +2289,22 @@ function HUDController.Start()
 	trove:Add(StateController.OfflineChanged:Connect(updatePending))
 	trove:Add(StateController.BattleStarted:Connect(showBattle))
 	trove:Add(StateController.BattleClosed:Connect(showLobby))
+	trove:Add(StateController.RaidProgressChanged:Connect(function(progress: Types.RaidProgressView?)
+		updateBoss()
+		-- Membros que recebem a Raid só por evento: fecha os painéis uma vez por sala.
+		if progress ~= nil and progress.RoomId ~= closedForRoom then
+			closedForRoom = progress.RoomId
+			PanelManager.CloseAll()
+		end
+	end))
+	trove:Add(StateController.BattleStarted:Connect(function()
+		local room = StateController.GetRaidRoom()
+		if room ~= nil and room.State == "InProgress" then
+			PanelManager.CloseAll()
+		end
+	end))
+	trove:Add(StateController.RaidSummaryReceived:Connect(ModesModals.ShowRaidSummary))
+	trove:Add(StateController.PvPResultReceived:Connect(ModesModals.ShowPvPResult))
 	trove:Add(StateController.CombatEvent:Connect(onCombatEvent))
 	trove:Add(StateController.BattleEnded:Connect(function(view: BattleView, result: ClientTypes.BattleResultView)
 		showResult(view, result)

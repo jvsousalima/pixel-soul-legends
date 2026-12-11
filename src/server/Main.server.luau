@@ -129,6 +129,24 @@ local serviceEntries: { ServiceEntry } = {
 			return require("./Systems/ModeManagerService")
 		end,
 	},
+	{
+		Name = "RaidService",
+		Load = function(): ServiceTypes.Service
+			return require("./Systems/RaidService")
+		end,
+	},
+	{
+		Name = "WorldBossService",
+		Load = function(): ServiceTypes.Service
+			return require("./Systems/WorldBossService")
+		end,
+	},
+	{
+		Name = "PvPService",
+		Load = function(): ServiceTypes.Service
+			return require("./Systems/PvPService")
+		end,
+	},
 	-- World (constrói lobby e arenas no Init, antes de qualquer perfil carregar)
 	{
 		Name = "ArenaBuilderService",

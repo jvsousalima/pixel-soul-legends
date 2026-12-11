@@ -89,6 +89,8 @@ export type AcquisitionSource =
 	| "Shop"
 	| "Raid"
 	| "WorldBoss"
+	| "Infinite"
+	| "PvP"
 	| "Trade"
 	| "Auction"
 	| "Mail"
@@ -719,6 +721,152 @@ export type MarketData = {
 	LastTradeAt: number,
 }
 
+-- =====================================================================
+-- [ETAPA 2 / WAVE 2] Raids co-op, Infinito, World Boss global e PvP
+-- =====================================================================
+
+export type RaidRoomVisibility = "Solo" | "Public" | "Friends"
+export type RaidRoomState = "Lobby" | "InProgress" | "Finished"
+
+-- Persistido em ProfileData.Modes. Todos os timers em unix/dayKey (os.time()); nunca memória local.
+export type ModesData = {
+	RaidDayKey: number, -- floor(os.time()/86400) da última contagem de entradas
+	RaidEntriesUsed: number,
+	RaidBestDifficulty: { [string]: number }, -- RaidId -> maior índice de dificuldade vencida (0 = nenhuma; Normal=1..Abyss=4)
+	RaidCooldownUntil: { [string]: number }, -- "<RaidId>:<Difficulty>" -> unix
+	InfiniteCheckpointWave: number, -- múltiplos de GameConstants.Infinite.CheckpointEvery
+	InfiniteBestWave: number,
+	WorldBossCycleId: number, -- último ciclo em que participou
+	WorldBossDamage: number, -- dano total no ciclo WorldBossCycleId
+	WorldBossClaimedCycle: number, -- último ciclo cuja recompensa foi resgatada
+	PvPDayKey: number,
+	PvPRewardedToday: number, -- vitórias com recompensa hoje
+	PvPLastOpponent: { [string]: number }, -- UserId(string) -> unix da última luta (cooldown anti win-trading)
+}
+
+export type RaidMemberView = {
+	UserId: number,
+	Name: string,
+	TeamPower: number,
+	Ready: boolean,
+	IsLeader: boolean,
+}
+
+export type RaidRoomView = {
+	RoomId: string,
+	RaidId: string,
+	Difficulty: RaidDifficulty,
+	Visibility: RaidRoomVisibility,
+	State: RaidRoomState,
+	LeaderUserId: number,
+	MaxMembers: number,
+	Members: { RaidMemberView },
+}
+
+export type RaidDamageEntry = {
+	UserId: number,
+	Name: string,
+	Damage: number,
+}
+
+-- Replicado periodicamente (ServerEvent RaidProgress) a todos os membros da sala em InProgress.
+export type RaidProgressView = {
+	RoomId: string,
+	BossHp: number,
+	BossMaxHp: number,
+	Phase: number, -- 1 ou 2 (Fase 2 aos 50% de HP)
+	Damage: { RaidDamageEntry }, -- ordenado por dano, já truncado
+	ElapsedSeconds: number,
+}
+
+export type RaidRankEntry = {
+	UserId: number,
+	Name: string,
+	Damage: number,
+	SharePercent: number, -- 0..100
+	Qualified: boolean, -- atingiu GameConstants.Raid.MinDamageSharePercent (ou participação mínima)
+	IsMvp: boolean,
+}
+
+export type RaidSummaryView = {
+	RoomId: string,
+	RaidId: string,
+	Difficulty: RaidDifficulty,
+	Victory: boolean,
+	Ranking: { RaidRankEntry },
+	MyReward: RewardBundle?, -- nil se não qualificado ou derrota
+	GearDropIds: { string }, -- ids de GearDef dropados para este jogador
+	CrestDropIds: { string },
+	BadgeIds: { string }, -- badges disparadas nesta raid
+}
+
+export type RaidDefView = {
+	RaidId: string,
+	Name: string,
+	Element: Element,
+	Mechanic: string, -- texto curto da mecânica
+	Difficulties: { RaidDifficultyView },
+}
+
+export type RaidDifficultyView = {
+	Difficulty: RaidDifficulty,
+	Unlocked: boolean,
+	UnlockText: string, -- ex.: "Vença Normal e alcance Nv. 30"
+	LootText: string, -- tabela de loot legível
+	CooldownUntil: number,
+}
+
+export type RaidOverview = {
+	Raids: { RaidDefView },
+	EntriesLeft: number,
+	EntriesPerDay: number,
+	Rooms: { RaidRoomView }, -- salas Lobby abertas e visíveis ao jogador
+	MyRoom: RaidRoomView?,
+}
+
+export type WorldBossView = {
+	Active: boolean,
+	CycleId: number,
+	EndsAt: number, -- unix fim do ciclo ativo (0 se inativo)
+	NextStartsAt: number,
+	BossName: string,
+	BossHp: number, -- HP global restante (0 se inativo ou sem sincronização)
+	BossMaxHp: number,
+	MyDamage: number,
+	Tier: string, -- "" | "Bronze" | "Silver" | "Gold" | "Mythic"
+	CanClaim: boolean,
+	Synced: boolean, -- false = fallback local do Studio (sem MemoryStore)
+}
+
+export type PvPOpponentView = {
+	UserId: number, -- 0 = oponente simulado
+	Name: string,
+	TeamPower: number,
+	Simulated: boolean,
+	OnCooldown: boolean,
+}
+
+export type PvPOverview = {
+	Opponents: { PvPOpponentView },
+	WinsToday: number,
+	DailyRewardedLimit: number,
+	TotalWins: number,
+}
+
+export type PvPResultView = {
+	Victory: boolean,
+	OpponentName: string,
+	Rewarded: boolean, -- false = limite diário ou cooldown (sem recompensa)
+	Reward: RewardBundle?,
+	TotalWins: number,
+}
+
+export type InfiniteOverview = {
+	BestWave: number,
+	CheckpointWave: number,
+	CheckpointEvery: number,
+}
+
 export type ProfileData = {
 	SchemaVersion: number,
 	UserId: number, -- redundante com a chave, útil para auditoria/RTBF
@@ -743,6 +891,7 @@ export type ProfileData = {
 	Mailbox: MailboxData,
 	Guild: GuildMembershipData,
 	Market: MarketData,
+	Modes: ModesData,
 }
 
 -- =====================================================================

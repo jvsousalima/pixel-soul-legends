@@ -22,6 +22,7 @@ local HeroCatalog = require("@game/ReplicatedStorage/Shared/Constants/HeroCatalo
 local AwakeningCatalog = require("@game/ReplicatedStorage/Shared/Constants/AwakeningCatalog")
 local NetworkClient = require("./NetworkClient")
 local UltimateGate = require("./UltimateGate")
+local BattleAdmission = require("./BattleAdmission")
 
 type BattleView = ClientTypes.BattleView
 type CombatantState = ClientTypes.CombatantState
@@ -55,6 +56,32 @@ local battleClosed: Signal.Signal<> = Signal.new()
 local notified: Signal.Signal<Types.Notification> = Signal.new()
 local rewardReceived: Signal.Signal<Types.RewardPopup> = Signal.new()
 local badgeAwarded: Signal.Signal<NetworkSchema.BadgeAwardedPayload> = Signal.new()
+local raidRoomChanged: Signal.Signal<Types.RaidRoomView?> = Signal.new()
+local raidProgressChanged: Signal.Signal<Types.RaidProgressView?> = Signal.new()
+local raidSummaryReceived: Signal.Signal<Types.RaidSummaryView> = Signal.new()
+local worldBossChanged: Signal.Signal<Types.WorldBossView> = Signal.new()
+local pvpResultReceived: Signal.Signal<Types.PvPResultView> = Signal.new()
+
+-- [WAVE 2] Estado recebido por evento (a UI de modos também consulta o servidor por Request).
+local raidRoom: Types.RaidRoomView? = nil
+local raidProgress: Types.RaidProgressView? = nil
+-- RaidProgress que chegou antes de a batalha existir (o líder recebe o primeiro antes da resposta do StartRaid).
+local pendingProgress: Types.RaidProgressView? = nil
+local pendingProgressAt = 0
+-- Janela em que um BattleStart por evento de um modo pedido pelo jogador é aceito mesmo após sair de outra batalha.
+local expectModeUntil = 0
+local PENDING_PROGRESS_SECONDS = 15
+local EXPECT_MODE_SECONDS = 10
+
+local function admitsModeBattle(): boolean
+	local room = raidRoom
+	return BattleAdmission.Accept({
+		StayInLobby = stayInLobby,
+		InRaidRoom = room ~= nil and room.State ~= "Finished",
+		ExpectingModeBattle = os.clock() < expectModeUntil,
+	})
+end
+local worldBoss: Types.WorldBossView? = nil
 
 -- =====================================================================
 -- Perfil
@@ -233,7 +260,7 @@ local function onCombatTick(packet: Types.CombatTickPacket)
 		playTick(view, packet)
 		return
 	end
-	if stayInLobby then
+	if not admitsModeBattle() then
 		return
 	end
 	table.insert(pendingTicks, packet)
@@ -265,6 +292,12 @@ local function beginBattle(packet: Types.BattleStartPacket)
 	battle = view
 	table.clear(ultimateSentAt)
 	battleStarted:Fire(view)
+	local buffered = pendingProgress
+	pendingProgress = nil
+	if buffered ~= nil and BattleAdmission.IsFresh(pendingProgressAt, os.clock(), PENDING_PROGRESS_SECONDS) then
+		raidProgress = buffered
+		raidProgressChanged:Fire(buffered)
+	end
 
 	local queued = pendingTicks
 	pendingTicks = {}
@@ -277,10 +310,11 @@ end
 
 -- BattleStart só chega por evento no Auto-Continue (o início manual volta na resposta do Request).
 local function onBattleStart(packet: Types.BattleStartPacket)
-	if stayInLobby then
+	if not admitsModeBattle() then
 		NetworkClient.RetreatBattle(packet.BattleId)
 		return
 	end
+	stayInLobby = false
 	beginBattle(packet)
 end
 
@@ -304,9 +338,39 @@ local function leaveBattle()
 	stayInLobby = true
 	battle = nil
 	pendingTicks = {}
+	pendingProgress = nil
+	if raidProgress ~= nil then
+		raidProgress = nil
+		raidProgressChanged:Fire(nil)
+	end
 	battleClosed:Fire()
 	-- Encerra a batalha ou, na tela de resultado, cancela o Auto-Continue pendente no servidor.
 	task.spawn(NetworkClient.RetreatBattle, view.BattleId)
+end
+
+-- [WAVE 2] Pacote de batalha vindo da resposta de StartRaid/StartInfinite/JoinWorldBoss/ChallengePvP.
+-- Se o mesmo pacote já chegou por evento (membros da Raid recebem BattleStart), não duplica.
+local function adoptBattle(packet: Types.BattleStartPacket?)
+	if type(packet) ~= "table" or type(packet.BattleId) ~= "string" then
+		return
+	end
+	local current = battle
+	if current ~= nil and current.BattleId == packet.BattleId then
+		return
+	end
+	stayInLobby = false
+	local ok, err = pcall(function(): boolean
+		beginBattle(packet)
+		return true
+	end)
+	if not ok then
+		warn(`[StateController] AdoptBattle falhou: {err}`)
+	end
+end
+
+-- Chamado pela UI antes de pedir uma batalha de modo: o BattleStart pode chegar por evento antes da resposta.
+local function expectModeBattle()
+	expectModeUntil = os.clock() + EXPECT_MODE_SECONDS
 end
 
 -- Ultimate solo do herói (a do Awakening, se despertado) interrompe o chefe? Mesmo cálculo do servidor.
@@ -419,6 +483,33 @@ local StateController: ClientTypes.StateControllerApi = {
 		NetworkClient.BadgeAwarded:Connect(function(payload: NetworkSchema.BadgeAwardedPayload)
 			badgeAwarded:Fire(payload)
 		end)
+		NetworkClient.RaidRoomUpdate:Connect(function(view: Types.RaidRoomView?)
+			raidRoom = view
+			raidRoomChanged:Fire(view)
+		end)
+		NetworkClient.RaidProgress:Connect(function(view: Types.RaidProgressView)
+			-- Progresso atrasado depois de sair da batalha é ignorado.
+			if battle == nil then
+				pendingProgress = view
+				pendingProgressAt = os.clock()
+				return
+			end
+			raidProgress = view
+			raidProgressChanged:Fire(view)
+		end)
+		NetworkClient.RaidSummary:Connect(function(view: Types.RaidSummaryView)
+			raidProgress = nil
+			pendingProgress = nil
+			raidProgressChanged:Fire(nil)
+			raidSummaryReceived:Fire(view)
+		end)
+		NetworkClient.PvPResult:Connect(function(view: Types.PvPResultView)
+			pvpResultReceived:Fire(view)
+		end)
+		NetworkClient.WorldBossUpdate:Connect(function(view: Types.WorldBossView)
+			worldBoss = view
+			worldBossChanged:Fire(view)
+		end)
 	end,
 
 	Start = function()
@@ -470,6 +561,17 @@ local StateController: ClientTypes.StateControllerApi = {
 		end
 		return response
 	end,
+	AdoptBattle = adoptBattle,
+	ExpectModeBattle = expectModeBattle,
+	GetRaidRoom = function()
+		return raidRoom
+	end,
+	GetRaidProgress = function()
+		return raidProgress
+	end,
+	GetWorldBoss = function()
+		return worldBoss
+	end,
 
 	Ready = ready,
 	SectionChanged = sectionChanged,
@@ -482,6 +584,11 @@ local StateController: ClientTypes.StateControllerApi = {
 	Notified = notified,
 	RewardReceived = rewardReceived,
 	BadgeAwarded = badgeAwarded,
+	RaidRoomChanged = raidRoomChanged,
+	RaidProgressChanged = raidProgressChanged,
+	RaidSummaryReceived = raidSummaryReceived,
+	WorldBossChanged = worldBossChanged,
+	PvPResultReceived = pvpResultReceived,
 }
 
 return StateController

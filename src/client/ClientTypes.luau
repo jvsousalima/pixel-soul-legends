@@ -77,6 +77,26 @@ export type NetworkClientApi = {
 	ClaimIndexMilestone: (milestoneId: string) -> Response<Types.RewardBundle>,
 	EquipTitle: (titleId: string) -> Response<Types.TitleData>,
 
+	-- [WAVE 2] Raids co-op, Infinito, World Boss e PvP.
+	GetRaidOverview: () -> Response<Types.RaidOverview>,
+	CreateRaidRoom: (
+		raidId: string,
+		difficulty: Types.RaidDifficulty,
+		visibility: Types.RaidRoomVisibility
+	) -> Response<Types.RaidRoomView>,
+	JoinRaidRoom: (roomId: string) -> Response<Types.RaidRoomView>,
+	LeaveRaidRoom: () -> Response<NetworkSchema.EmptyResult>,
+	SetRaidReady: (ready: boolean) -> Response<Types.RaidRoomView>,
+	KickRaidMember: (userId: number) -> Response<Types.RaidRoomView>,
+	StartRaid: () -> Response<Types.BattleStartPacket>,
+	StartInfinite: (fromCheckpoint: boolean) -> Response<Types.BattleStartPacket>,
+	GetInfiniteOverview: () -> Response<Types.InfiniteOverview>,
+	GetWorldBossState: () -> Response<Types.WorldBossView>,
+	JoinWorldBoss: () -> Response<Types.BattleStartPacket>,
+	ClaimWorldBossReward: () -> Response<Types.RewardBundle>,
+	GetPvPOverview: () -> Response<Types.PvPOverview>,
+	ChallengePvP: (opponentUserId: number) -> Response<Types.BattleStartPacket>,
+
 	-- Sem resposta, sem yield.
 	UseUltimate: (battleId: string, slot: number) -> (),
 	SendActivityPing: (inputCount: number) -> (),
@@ -89,6 +109,11 @@ export type NetworkClientApi = {
 	Notify: Signal<Types.Notification>,
 	RewardPopup: Signal<Types.RewardPopup>,
 	BadgeAwarded: Signal<NetworkSchema.BadgeAwardedPayload>,
+	RaidRoomUpdate: Signal<Types.RaidRoomView?>,
+	RaidProgress: Signal<Types.RaidProgressView>,
+	RaidSummary: Signal<Types.RaidSummaryView>,
+	PvPResult: Signal<Types.PvPResultView>,
+	WorldBossUpdate: Signal<Types.WorldBossView>,
 }
 
 -- =====================================================================
@@ -161,6 +186,15 @@ export type StateControllerApi = {
 	PreviewDuo: (slot: number) -> (Types.DuoUltimateDef?, number?, number?),
 	UpdateSettings: (changes: NetworkSchema.UpdateSettingsRequest) -> Response<Types.SettingsData>,
 	ClaimOffline: () -> Response<Types.RewardBundle>,
+	-- [WAVE 2] Entra numa batalha cujo pacote veio na resposta de um Request de modo (Raid, Infinito,
+	-- World Boss, PvP). Mesmo caminho do início manual de estágio.
+	AdoptBattle: (packet: Types.BattleStartPacket?) -> (), -- nil/inválido é ignorado
+	-- Chamar antes de pedir StartRaid/StartInfinite/JoinWorldBoss/ChallengePvP: aceita o BattleStart por evento.
+	ExpectModeBattle: () -> (),
+	-- Último estado recebido por evento (nil = nada ativo). Só leitura.
+	GetRaidRoom: () -> Types.RaidRoomView?,
+	GetRaidProgress: () -> Types.RaidProgressView?, -- só enquanto há batalha de Raid
+	GetWorldBoss: () -> Types.WorldBossView?,
 
 	Ready: Signal<>,
 	SectionChanged: Signal<Types.ProfileSection>,
@@ -176,6 +210,12 @@ export type StateControllerApi = {
 	Notified: Signal<Types.Notification>,
 	RewardReceived: Signal<Types.RewardPopup>,
 	BadgeAwarded: Signal<NetworkSchema.BadgeAwardedPayload>,
+	RaidRoomChanged: Signal<Types.RaidRoomView?>,
+	-- nil = a Raid terminou ou o jogador saiu da batalha (esconder o HUD de Raid).
+	RaidProgressChanged: Signal<Types.RaidProgressView?>,
+	RaidSummaryReceived: Signal<Types.RaidSummaryView>,
+	WorldBossChanged: Signal<Types.WorldBossView>,
+	PvPResultReceived: Signal<Types.PvPResultView>,
 }
 
 -- =====================================================================

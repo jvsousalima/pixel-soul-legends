@@ -262,6 +262,8 @@ local flashFrame: Frame? = nil
 local bannerLabel: TextLabel? = nil
 local breakLabel: TextLabel? = nil
 local telegraphAura: Frame? = nil
+local rageAura: Frame? = nil -- Fase 2 da Raid: aura intensa sob o chefe
+local rageActive = false
 
 local units: { [number]: Unit } = {}
 local queue: { Pending } = {}
@@ -628,6 +630,14 @@ local function buildStage()
 	auraCorner.CornerRadius = UDim.new(1, 0)
 	auraCorner.Parent = aura
 	telegraphAura = aura
+
+	local rage = newFrame(root, "RageAura", COLOR_RED, 1)
+	rage.AnchorPoint = Vector2.new(0.5, 0.5)
+	rage.ZIndex = 4
+	local rageCorner = Instance.new("UICorner")
+	rageCorner.CornerRadius = UDim.new(1, 0)
+	rageCorner.Parent = rage
+	rageAura = rage
 
 	buildPools(emberLayer, fxFrame)
 	StageFx.Init({ Front = fxFrame, Back = fxBack })
@@ -1565,6 +1575,22 @@ local function updateUnit(unit: Unit, now: number, real: number, dt: number)
 	local transparency = 0.0
 	local alive = not unit.Dead
 	local sign = if unit.IsAlly then 1 else -1 -- direção para o inimigo
+
+	-- Fase 2 da Raid: aura vermelha/dourada pulsando sob o chefe vivo, mais intensa que o telegraph.
+	if unit.IsBoss then
+		local rage = rageAura
+		if rage ~= nil then
+			if rageActive and alive then
+				local width = size * (1.0 + 0.08 * math.sin(real * 6))
+				setSz(rage, width, width * 0.3)
+				setPos(rage, cx, footY - size * 0.02)
+				rage.BackgroundTransparency = 0.5 + 0.12 * math.sin(real * 8)
+				rage.BackgroundColor3 = COLOR_RED:Lerp(COLOR_EMBER, 0.5 + 0.5 * math.sin(real * 5))
+			else
+				rage.BackgroundTransparency = 1
+			end
+		end
+	end
 
 	if alive then
 		if unit.IsPet then
@@ -2670,6 +2696,10 @@ end
 
 local function clearUnits()
 	StageFx.Reset()
+	local rage = rageAura
+	if rage ~= nil then
+		rage.BackgroundTransparency = 1
+	end
 	for slot in units do
 		releaseUnit(slot)
 	end
@@ -2751,6 +2781,7 @@ end
 
 local function onBattleStarted(view: BattleView)
 	mode = "Battle"
+	rageActive = false
 	clearUnits()
 	currentView = view
 	animClock = 0
@@ -2771,7 +2802,26 @@ local function onCombatEvent(view: BattleView, event: Types.CombatEvent)
 	enqueue(view, event)
 end
 
+local function onRaidProgress(progress: Types.RaidProgressView?)
+	if progress == nil then
+		rageActive = false
+		return
+	end
+	if progress.Phase >= 2 then
+		if not rageActive then
+			rageActive = true
+			if mode == "Battle" then
+				showBanner("FASE 2: FÚRIA DO CHEFE!", COLOR_RED, 2.6)
+				CameraController.Shake(0.45)
+			end
+		end
+	else
+		rageActive = false
+	end
+end
+
 local function onBattleClosed()
+	rageActive = false
 	mode = "Idle"
 	currentView = nil
 	clearUnits()
@@ -2790,6 +2840,7 @@ local BattleStageController: ClientTypes.Controller = {
 		stageTrove:Add(StateController.BattleStarted:Connect(onBattleStarted))
 		stageTrove:Add(StateController.CombatEvent:Connect(onCombatEvent))
 		stageTrove:Add(StateController.BattleClosed:Connect(onBattleClosed))
+		stageTrove:Add(StateController.RaidProgressChanged:Connect(onRaidProgress))
 		stageTrove:Add(StateController.SessionChanged:Connect(function()
 			if mode == "Idle" then
 				scheduleIdle()

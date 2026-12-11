@@ -17,6 +17,9 @@ local StateController = require("../../Controllers/StateController")
 local PixelComponents = require("../PixelComponents")
 local PanelBase = require("../PanelBase")
 local Requests = require("../Requests")
+local PanelManager = require("../PanelManager")
+local ModesIntent = require("../ModesIntent")
+local ModesWidgets = require("../ModesWidgets")
 local Toasts = require("../Toasts")
 local Format = require("../Format")
 local Theme = require("../Theme")
@@ -70,6 +73,20 @@ local function mount(content: GuiObject, trove: Trove.Trove)
 			"Number",
 			Color.TealHi
 		)
+		-- Atalho: abre os Modos na aba Raids com "Só amigos" já escolhido (sala privada com os amigos).
+		order += 1
+		local raidButton: PixelComponents.ButtonHandle
+		raidButton = PixelComponents.PixelButton(scroll.Scroll, {
+			Text = "CRIAR RAID PRIVADA",
+			Variant = "Primary",
+			LayoutOrder = order,
+			Size = UDim2.new(1, 0, 0, ModesWidgets.ButtonHeight()),
+			OnClick = function()
+				ModesIntent.Set({ Tab = "Raids", Visibility = "Friends" })
+				PanelManager.Open("Modes")
+			end,
+		})
+		PixelComponents.FitText(raidButton.Label, Theme.TextSize.Body, 10)
 		if not server.IsOwner then
 			label("Só o dono controla o treino e os convites.", "Muted", nil)
 			return

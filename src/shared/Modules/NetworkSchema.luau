@@ -49,6 +49,20 @@
 	  LevelUpPet          -> Types.PetInstance         -> Agente 3 (ProgressionService)
 	  MergeDuplicates     -> Types.HeroInstance        -> Agente 3 (ProgressionService)
 	  AwakenHero          -> Types.HeroInstance        -> Agente 3 (ProgressionService)
+	  GetRaidOverview     -> Types.RaidOverview        -> Agente 3 (RaidService) [WAVE 2]
+	  CreateRaidRoom      -> Types.RaidRoomView        -> Agente 3 (RaidService)
+	  JoinRaidRoom        -> Types.RaidRoomView        -> Agente 3 (RaidService)
+	  LeaveRaidRoom       -> EmptyResult               -> Agente 3 (RaidService)
+	  SetRaidReady        -> Types.RaidRoomView        -> Agente 3 (RaidService)
+	  KickRaidMember      -> Types.RaidRoomView        -> Agente 3 (RaidService)
+	  StartRaid           -> Types.BattleStartPacket   -> Agente 3 (RaidService; só o líder; consome 1 entrada diária)
+	  StartInfinite       -> Types.BattleStartPacket   -> Agente 3 (ModeManagerService)
+	  GetInfiniteOverview -> Types.InfiniteOverview    -> Agente 3 (ModeManagerService)
+	  GetWorldBossState   -> Types.WorldBossView       -> Agente 3 (WorldBossService)
+	  JoinWorldBoss       -> Types.BattleStartPacket   -> Agente 3 (WorldBossService)
+	  ClaimWorldBossReward-> Types.RewardBundle        -> Agente 3 (WorldBossService)
+	  GetPvPOverview      -> Types.PvPOverview         -> Agente 3 (PvPService)
+	  ChallengePvP        -> Types.BattleStartPacket   -> Agente 3 (PvPService; resultado via ServerEvent PvPResult)
 	  EquipGear           -> EquipResult               -> Agente 3 (ProgressionService) [ETAPA 2]
 	  UnequipGear         -> EquipResult               -> Agente 3 (ProgressionService) [ETAPA 2]
 	  ReforgeGear         -> ReforgeResult             -> Agente 3 (ProgressionService) [ETAPA 2]
@@ -206,6 +220,39 @@ export type ReforgeResult = {
 export type RerollResult = {
 	Crest: Types.CrestInstance,
 	Currencies: Types.Currencies,
+}
+
+-- [WAVE 2] Raids co-op, Infinito, World Boss, PvP.
+export type CreateRaidRoomRequest = {
+	RaidId: string,
+	Difficulty: Types.RaidDifficulty,
+	Visibility: Types.RaidRoomVisibility,
+}
+
+export type JoinRaidRoomRequest = {
+	RoomId: string,
+}
+
+export type SetRaidReadyRequest = {
+	Ready: boolean,
+}
+
+export type KickRaidMemberRequest = {
+	UserId: number,
+}
+
+export type TxOnlyRequest = {
+	TxId: string,
+}
+
+export type StartInfiniteRequest = {
+	FromCheckpoint: boolean,
+	TxId: string,
+}
+
+export type ChallengePvPRequest = {
+	OpponentUserId: number, -- 0 = oponente simulado
+	TxId: string,
 }
 
 export type LockUnitRequest = {
@@ -669,6 +716,117 @@ local function validateRerollCrest(payload: unknown): (RerollCrestRequest?, stri
 	return { CrestUid = crestUid, LockedSlots = locked, TxId = txId }, nil
 end
 
+local CREATE_RAID_KEYS = keySet({ "RaidId", "Difficulty", "Visibility" })
+local RAID_ID_SET: { [string]: boolean } = {}
+for _, id in GameConstants.Raid.RaidIds do
+	RAID_ID_SET[id] = true
+end
+table.freeze(RAID_ID_SET)
+local RAID_DIFFICULTY_SET: { [string]: boolean } = {}
+for _, id in GameConstants.Raid.DifficultyOrder do
+	RAID_DIFFICULTY_SET[id] = true
+end
+table.freeze(RAID_DIFFICULTY_SET)
+local RAID_VISIBILITY_SET = keySet({ "Solo", "Public", "Friends" })
+local function validateCreateRaidRoom(payload: unknown): (CreateRaidRoomRequest?, string?)
+	local t = V.shape(payload, CREATE_RAID_KEYS)
+	if t == nil then
+		return nil, "formato inválido"
+	end
+	local raidId = V.enum(t.RaidId, RAID_ID_SET)
+	local difficulty = V.enum(t.Difficulty, RAID_DIFFICULTY_SET)
+	local visibility = V.enum(t.Visibility, RAID_VISIBILITY_SET)
+	if raidId == nil or difficulty == nil or visibility == nil then
+		return nil, "campos inválidos"
+	end
+	return {
+		RaidId = raidId,
+		Difficulty = difficulty :: Types.RaidDifficulty,
+		Visibility = visibility :: Types.RaidRoomVisibility,
+	},
+		nil
+end
+
+local JOIN_RAID_KEYS = keySet({ "RoomId" })
+local function validateJoinRaidRoom(payload: unknown): (JoinRaidRoomRequest?, string?)
+	local t = V.shape(payload, JOIN_RAID_KEYS)
+	if t == nil then
+		return nil, "formato inválido"
+	end
+	local roomId = V.id(t.RoomId)
+	if roomId == nil then
+		return nil, "campos inválidos"
+	end
+	return { RoomId = roomId }, nil
+end
+
+local SET_READY_KEYS = keySet({ "Ready" })
+local function validateSetRaidReady(payload: unknown): (SetRaidReadyRequest?, string?)
+	local t = V.shape(payload, SET_READY_KEYS)
+	if t == nil then
+		return nil, "formato inválido"
+	end
+	local okReady, ready = V.boolean(t.Ready)
+	if not okReady then
+		return nil, "campos inválidos"
+	end
+	return { Ready = ready }, nil
+end
+
+local KICK_KEYS = keySet({ "UserId" })
+local function validateKickRaidMember(payload: unknown): (KickRaidMemberRequest?, string?)
+	local t = V.shape(payload, KICK_KEYS)
+	if t == nil then
+		return nil, "formato inválido"
+	end
+	local userId = V.integer(t.UserId, 1, 9007199254740991)
+	if userId == nil then
+		return nil, "campos inválidos"
+	end
+	return { UserId = userId }, nil
+end
+
+local TX_ONLY_KEYS = keySet({ "TxId" })
+local function validateTxOnly(payload: unknown): (TxOnlyRequest?, string?)
+	local t = V.shape(payload, TX_ONLY_KEYS)
+	if t == nil then
+		return nil, "formato inválido"
+	end
+	local txId = V.txId(t.TxId)
+	if txId == nil then
+		return nil, "campos inválidos"
+	end
+	return { TxId = txId }, nil
+end
+
+local START_INFINITE_KEYS = keySet({ "FromCheckpoint", "TxId" })
+local function validateStartInfinite(payload: unknown): (StartInfiniteRequest?, string?)
+	local t = V.shape(payload, START_INFINITE_KEYS)
+	if t == nil then
+		return nil, "formato inválido"
+	end
+	local okFlag, fromCheckpoint = V.boolean(t.FromCheckpoint)
+	local txId = V.txId(t.TxId)
+	if not okFlag or txId == nil then
+		return nil, "campos inválidos"
+	end
+	return { FromCheckpoint = fromCheckpoint, TxId = txId }, nil
+end
+
+local CHALLENGE_PVP_KEYS = keySet({ "OpponentUserId", "TxId" })
+local function validateChallengePvP(payload: unknown): (ChallengePvPRequest?, string?)
+	local t = V.shape(payload, CHALLENGE_PVP_KEYS)
+	if t == nil then
+		return nil, "formato inválido"
+	end
+	local userId = V.integer(t.OpponentUserId, 0, 9007199254740991)
+	local txId = V.txId(t.TxId)
+	if userId == nil or txId == nil then
+		return nil, "campos inválidos"
+	end
+	return { OpponentUserId = userId, TxId = txId }, nil
+end
+
 local LOCK_KEYS = keySet({ "Uid", "Locked" })
 local function validateLockUnit(payload: unknown): (LockUnitRequest?, string?)
 	local t = V.shape(payload, LOCK_KEYS)
@@ -940,6 +1098,20 @@ local Requests = table.freeze({
 	LevelUpPet = request("LevelUpPet", limit(6, 3), true, validateLevelUpPet),
 	MergeDuplicates = request("MergeDuplicates", limit(4, 1), true, validateMergeDuplicates),
 	AwakenHero = request("AwakenHero", limit(3, 0.5), true, validateAwakenHero),
+	GetRaidOverview = request("GetRaidOverview", limit(4, 1), true, validateEmpty),
+	CreateRaidRoom = request("CreateRaidRoom", limit(3, 0.3), true, validateCreateRaidRoom),
+	JoinRaidRoom = request("JoinRaidRoom", limit(4, 0.5), true, validateJoinRaidRoom),
+	LeaveRaidRoom = request("LeaveRaidRoom", limit(4, 1), true, validateEmpty),
+	SetRaidReady = request("SetRaidReady", limit(6, 2), true, validateSetRaidReady),
+	KickRaidMember = request("KickRaidMember", limit(4, 1), true, validateKickRaidMember),
+	StartRaid = request("StartRaid", limit(2, 0.2), true, validateTxOnly),
+	StartInfinite = request("StartInfinite", limit(3, 0.5), true, validateStartInfinite),
+	GetInfiniteOverview = request("GetInfiniteOverview", limit(4, 1), true, validateEmpty),
+	GetWorldBossState = request("GetWorldBossState", limit(4, 0.5), true, validateEmpty),
+	JoinWorldBoss = request("JoinWorldBoss", limit(2, 0.2), true, validateTxOnly),
+	ClaimWorldBossReward = request("ClaimWorldBossReward", limit(2, 0.2), true, validateTxOnly),
+	GetPvPOverview = request("GetPvPOverview", limit(4, 0.5), true, validateEmpty),
+	ChallengePvP = request("ChallengePvP", limit(2, 0.2), true, validateChallengePvP),
 	EquipGear = request("EquipGear", limit(8, 3), true, validateEquipGear),
 	UnequipGear = request("UnequipGear", limit(8, 3), true, validateGearTx),
 	ReforgeGear = request("ReforgeGear", limit(6, 2), true, validateGearTx),
@@ -990,6 +1162,13 @@ local ServerEvents = table.freeze({
 	Notify = serverEvent("Notify"),
 	RewardPopup = serverEvent("RewardPopup"),
 	BadgeAwarded = serverEvent("BadgeAwarded"),
+	-- [WAVE 2] RaidRoomUpdate -> RaidRoomView? (nil = sala fechada/saiu); RaidProgress -> RaidProgressView;
+	-- RaidSummary -> RaidSummaryView; PvPResult -> PvPResultView; WorldBossUpdate -> WorldBossView.
+	RaidRoomUpdate = serverEvent("RaidRoomUpdate"),
+	RaidProgress = serverEvent("RaidProgress"),
+	RaidSummary = serverEvent("RaidSummary"),
+	PvPResult = serverEvent("PvPResult"),
+	WorldBossUpdate = serverEvent("WorldBossUpdate"),
 })
 
 -- Construtores de resposta (servidor) para manter o envelope consistente.

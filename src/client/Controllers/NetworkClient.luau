@@ -68,6 +68,11 @@ local combatTick: Signal.Signal<Types.CombatTickPacket> = Signal.new()
 local notify: Signal.Signal<Types.Notification> = Signal.new()
 local rewardPopup: Signal.Signal<Types.RewardPopup> = Signal.new()
 local badgeAwarded: Signal.Signal<NetworkSchema.BadgeAwardedPayload> = Signal.new()
+local raidRoomUpdate: Signal.Signal<Types.RaidRoomView?> = Signal.new()
+local raidProgress: Signal.Signal<Types.RaidProgressView> = Signal.new()
+local raidSummary: Signal.Signal<Types.RaidSummaryView> = Signal.new()
+local pvpResult: Signal.Signal<Types.PvPResultView> = Signal.new()
+local worldBossUpdate: Signal.Signal<Types.WorldBossView> = Signal.new()
 
 local function connect(spec: NetworkSchema.ServerEventSpec, signal: any)
 	local remote = findRemote(spec.Name)
@@ -92,6 +97,11 @@ local NetworkClient: ClientTypes.NetworkClientApi = {
 		connect(ServerEvents.Notify, notify)
 		connect(ServerEvents.RewardPopup, rewardPopup)
 		connect(ServerEvents.BadgeAwarded, badgeAwarded)
+		connect(ServerEvents.RaidRoomUpdate, raidRoomUpdate)
+		connect(ServerEvents.RaidProgress, raidProgress)
+		connect(ServerEvents.RaidSummary, raidSummary)
+		connect(ServerEvents.PvPResult, pvpResult)
+		connect(ServerEvents.WorldBossUpdate, worldBossUpdate)
 	end,
 
 	GetInitialState = function()
@@ -188,6 +198,52 @@ local NetworkClient: ClientTypes.NetworkClientApi = {
 		return invoke(Requests.EquipTitle.Name, { TitleId = titleId })
 	end,
 
+	GetRaidOverview = function()
+		return invoke(Requests.GetRaidOverview.Name, {})
+	end,
+	CreateRaidRoom = function(raidId, difficulty, visibility)
+		return invoke(
+			Requests.CreateRaidRoom.Name,
+			{ RaidId = raidId, Difficulty = difficulty, Visibility = visibility }
+		)
+	end,
+	JoinRaidRoom = function(roomId)
+		return invoke(Requests.JoinRaidRoom.Name, { RoomId = roomId })
+	end,
+	LeaveRaidRoom = function()
+		return invoke(Requests.LeaveRaidRoom.Name, {})
+	end,
+	SetRaidReady = function(ready)
+		return invoke(Requests.SetRaidReady.Name, { Ready = ready })
+	end,
+	KickRaidMember = function(userId)
+		return invoke(Requests.KickRaidMember.Name, { UserId = userId })
+	end,
+	StartRaid = function()
+		return invoke(Requests.StartRaid.Name, { TxId = newTxId() })
+	end,
+	StartInfinite = function(fromCheckpoint)
+		return invoke(Requests.StartInfinite.Name, { FromCheckpoint = fromCheckpoint, TxId = newTxId() })
+	end,
+	GetInfiniteOverview = function()
+		return invoke(Requests.GetInfiniteOverview.Name, {})
+	end,
+	GetWorldBossState = function()
+		return invoke(Requests.GetWorldBossState.Name, {})
+	end,
+	JoinWorldBoss = function()
+		return invoke(Requests.JoinWorldBoss.Name, { TxId = newTxId() })
+	end,
+	ClaimWorldBossReward = function()
+		return invoke(Requests.ClaimWorldBossReward.Name, { TxId = newTxId() })
+	end,
+	GetPvPOverview = function()
+		return invoke(Requests.GetPvPOverview.Name, {})
+	end,
+	ChallengePvP = function(opponentUserId)
+		return invoke(Requests.ChallengePvP.Name, { OpponentUserId = opponentUserId, TxId = newTxId() })
+	end,
+
 	UseUltimate = function(battleId, slot)
 		fire(NetworkSchema.ClientEvents.UseUltimate.Name, { BattleId = battleId, Slot = slot })
 	end,
@@ -202,6 +258,11 @@ local NetworkClient: ClientTypes.NetworkClientApi = {
 	Notify = notify,
 	RewardPopup = rewardPopup,
 	BadgeAwarded = badgeAwarded,
+	RaidRoomUpdate = raidRoomUpdate,
+	RaidProgress = raidProgress,
+	RaidSummary = raidSummary,
+	PvPResult = pvpResult,
+	WorldBossUpdate = worldBossUpdate,
 }
 
 return NetworkClient
