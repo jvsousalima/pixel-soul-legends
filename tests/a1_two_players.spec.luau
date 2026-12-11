@@ -360,6 +360,397 @@ do
 	check("sem erro em threads", #W.Errors == 0)
 end
 
+-- =====================================================================
+-- Etapa 2: helpers para Raid / Trade / Auction (serviços reais, backends injetados)
+-- =====================================================================
+local GameConstants = require("../src/shared/Constants/GameConstants")
+local RaidCatalog = require("../src/shared/Constants/RaidCatalog")
+
+local txCounter = 0
+local function tx(): string
+	txCounter += 1
+	return string.format("tx-2p-%06d", txCounter)
+end
+
+local function countOf(map: any): number
+	local count = 0
+	for _ in map do
+		count += 1
+	end
+	return count
+end
+
+-- Sobe Core + Progression/Badge/Raid/Trade/Auction, com backends em memória (sem DataStore/MemoryStore reais).
+local function bootEtapa2(): (Server, any)
+	local server = newServer()
+	for _, name in
+		{
+			"Systems/ProgressionService",
+			"Systems/BadgeAwardService",
+			"Systems/RaidService",
+			"Systems/TradeService",
+			"Systems/AuctionHouseService",
+		}
+	do
+		local module = server.Require(name)
+		module.Init()
+		module.Start()
+		server.Services[string.match(name, "/(.+)") :: string] = module
+	end
+	local store = server.Require("Systems/MarketStore")
+	local env: any = { Delay = 0, Index = store.NewMemoryIndex() }
+	local function wrap(memory: any, delayed: boolean): any
+		local wrapper: any = { Name = "Fake" }
+		function wrapper.Update(key: string, transform: (any) -> any): boolean
+			if delayed and env.Delay > 0 then
+				server.World.task.wait(env.Delay)
+			end
+			return memory.Update(key, transform)
+		end
+		function wrapper.Get(key: string): (boolean, any)
+			if delayed and env.Delay > 0 then
+				server.World.task.wait(env.Delay)
+			end
+			return memory.Get(key)
+		end
+		function wrapper.Remove(key: string): boolean
+			return memory.Remove(key)
+		end
+		return wrapper
+	end
+	env.Auction = wrap(store.NewMemoryDurable(), true)
+	env.Audit = wrap(store.NewMemoryDurable(), false)
+	env.Mail = wrap(store.NewMemoryDurable(), false)
+	server.Services.AuctionHouseService.SetBackend(env.Auction, env.Index)
+	server.Services.TradeService.SetAuditBackend(env.Audit)
+	server.Services.EconomyService.SetMailInboxBackend(env.Mail) -- correio REAL (sem SetMailer)
+	return server, env
+end
+
+local function addTrusted(server: Server, userId: number): any
+	local player = loaded(server, userId, 30)
+	server.World.Step(1)
+	local profile = profileOf(server, player)
+	profile.Account.Level = 60
+	profile.Account.HighestChapterCleared = 6
+	profile.Account.ActivePlaySeconds = 4 * 3600
+	profile.Currencies.MarketShards = 5000
+	return player
+end
+
+local function giveHero(server: Server, player: any, heroId: string, extra: any?): string
+	local profile = profileOf(server, player)
+	local uid = server.Services.DataService.NewUid(profile, "h")
+	local hero: any = {
+		Uid = uid,
+		HeroId = heroId,
+		Level = 7,
+		Xp = 0,
+		Awakened = true,
+		Duplicates = 0,
+		GearUids = {},
+		CrestUid = nil,
+		Locked = false,
+		IsSoulbound = false,
+		IsPaidOrigin = false,
+		Source = "Gacha",
+		AcquiredAt = 100,
+		ResaleLockUntil = 0,
+	}
+	for key, value in extra or {} do
+		hero[key] = value
+	end
+	profile.Inventory.Heroes[uid] = hero
+	return uid
+end
+
+local function call(server: Server, player: any, name: string, payload: any, wait: number): any
+	server.World.Step(wait)
+	return server.World.Invoke(player, name, payload)
+end
+
+-- =====================================================================
+-- 7) Raid Co-op: 2 jogadores, HP do chefe compartilhado, entradas por jogador
+-- =====================================================================
+do
+	local server = bootEtapa2()
+	local W = server.World
+	local raid = server.Services.RaidService
+	local a = loaded(server, 8001)
+	local b = loaded(server, 8002)
+	local outsider = loaded(server, 8003)
+	for _, p in { a, b } do
+		local profile = profileOf(server, p)
+		profile.Account.Level = 60
+		local uids: { string } = {}
+		server.Services.PlayerLockService.RunLocked(p, function()
+			for _, id in { "solar_smith", "abyssal_distiller", "thorn_automaton", "tide_alchemist" } do
+				table.insert(uids, server.Services.EconomyService.CreateUnit(p, "Hero", id, { Source = "Gacha" }))
+			end
+			return { Ok = true, Data = true }
+		end)
+		for index, uid in uids do
+			profile.Inventory.Heroes[uid].Level = 30
+			profile.Team.HeroUids[index] = uid
+		end
+	end
+	local goldOutsider = profileOf(server, outsider).Currencies.Gold
+
+	local created = call(
+		server,
+		a,
+		"CreateRaidRoom",
+		{ RaidId = "ember_sanctum", Difficulty = "Normal", Visibility = "Public" },
+		0.6
+	)
+	check("A cria a sala Public", created.Ok == true)
+	local roomId = created.Data.RoomId
+	local joined = call(server, b, "JoinRaidRoom", { RoomId = roomId }, 0.6)
+	check("B entra na sala de A", joined.Ok == true and #joined.Data.Members == 2)
+	check("A recebeu RaidRoomUpdate com B", #W.SentTo(a, "RaidRoomUpdate") >= 2)
+	local early = call(server, a, "StartRaid", { TxId = tx() }, 6.6)
+	check("líder não inicia antes do Ready de B", early.Ok == false)
+	check("B fica pronto", call(server, b, "SetRaidReady", { Ready = true }, 0.6).Ok == true)
+	local started = call(server, a, "StartRaid", { TxId = tx() }, 6.6)
+	check("A inicia a raid em dupla", started.Ok == true)
+	check("A e B em batalhas do engine", server.Services.CombatEngine.GetBattleId(a) ~= nil)
+	check("B em batalha do engine", server.Services.CombatEngine.GetBattleId(b) ~= nil)
+	check(
+		"cada um consumiu exatamente 1 entrada",
+		profileOf(server, a).Modes.RaidEntriesUsed == 1 and profileOf(server, b).Modes.RaidEntriesUsed == 1
+	)
+	check("terceiro jogador não gastou entrada", profileOf(server, outsider).Modes.RaidEntriesUsed == 0)
+
+	local bossMax = RaidCatalog.BossMaxHp("Normal", 2)
+	local lastHp, monotonic, maxPhase2 = bossMax, true, 0
+	local done = runUntil(server, function()
+		local state = raid.GetRoomState(roomId)
+		if state ~= nil then
+			if state.BossHp > lastHp then
+				monotonic = false
+			end
+			lastHp = state.BossHp
+			maxPhase2 = math.max(maxPhase2, state.Phase2Triggers)
+		end
+		local sa = W.SentTo(a, "RaidSummary")
+		local sb = W.SentTo(b, "RaidSummary")
+		return #sa > 0 and #sb > 0
+	end, 300)
+	check("A e B receberam RaidSummary", done)
+	local summaryA = W.SentTo(a, "RaidSummary")[1]
+	local summaryB = W.SentTo(b, "RaidSummary")[1]
+	check("vitória compartilhada nos dois", summaryA.Victory == true and summaryB.Victory == true)
+	check("HP do chefe único só diminui", monotonic)
+	local total = 0
+	for _, entry in summaryA.Ranking do
+		total += entry.Damage
+	end
+	check("soma dos danos dos 2 = HP máximo (chefe único)", #summaryA.Ranking == 2 and math.abs(total - bossMax) <= 3)
+	check("Fase 2 disparou exatamente uma vez", maxPhase2 == 1)
+	check("ambos qualificados recebem recompensa", summaryA.MyReward ~= nil and summaryB.MyReward ~= nil)
+	check(
+		"A e B contam 1 raid concluída",
+		profileOf(server, a).Stats.RaidsCleared == 1 and profileOf(server, b).Stats.RaidsCleared == 1
+	)
+	check(
+		"sala removida e jogadores livres",
+		raid.GetRoomCount() == 0 and server.Services.CombatEngine.GetBattleId(a) == nil
+	)
+	check("terceiro jogador sem recompensa", profileOf(server, outsider).Currencies.Gold == goldOutsider)
+	check("sem erro em threads", #W.Errors == 0)
+end
+
+-- =====================================================================
+-- 8) Trade direto: convite, oferta, confirmação dupla, countdown, atomicidade, Soulbound
+-- =====================================================================
+do
+	local server, env = bootEtapa2()
+	local W = server.World
+	local T = GameConstants.Trade
+	local trade = server.Services.TradeService
+	local a = addTrusted(server, 8101)
+	local b = addTrusted(server, 8102)
+	local heroUid = giveHero(server, a, "cinder_apprentice", { Level = 22 })
+	local soulUid = giveHero(server, a, "cinder_apprentice", { IsSoulbound = true })
+	local shardsA = profileOf(server, a).Currencies.MarketShards
+	local shardsB = profileOf(server, b).Currencies.MarketShards
+
+	local requestResponse = call(server, a, "RequestTrade", { UserId = 8102 }, 0.4)
+	check("convite criado (Pending)", requestResponse.Ok == true and requestResponse.Data.State == "Pending")
+	check("B recebeu o convite", #W.SentTo(b, "TradeRequestReceived") == 1)
+	local tradeId = requestResponse.Data.TradeId
+	check(
+		"A não aceita o próprio convite",
+		not call(server, a, "RespondTrade", { TradeId = tradeId, Accept = true }, 0.4).Ok
+	)
+	check("B aceita", call(server, b, "RespondTrade", { TradeId = tradeId, Accept = true }, 0.4).Ok)
+
+	local soulOffer = call(
+		server,
+		a,
+		"SetTradeOffer",
+		{ TradeId = tradeId, Items = { { Kind = "Hero", Uid = soulUid } }, MarketShards = 0 },
+		0.4
+	)
+	check("item Soulbound bloqueado na oferta", soulOffer.Ok == false)
+	check("A segue com o Soulbound", profileOf(server, a).Inventory.Heroes[soulUid] ~= nil)
+	check(
+		"A oferece herói + 100 shards",
+		call(
+			server,
+			a,
+			"SetTradeOffer",
+			{ TradeId = tradeId, Items = { { Kind = "Hero", Uid = heroUid } }, MarketShards = 100 },
+			0.4
+		).Ok
+	)
+	check(
+		"B oferece 10 shards",
+		call(server, b, "SetTradeOffer", { TradeId = tradeId, Items = {}, MarketShards = 10 }, 0.4).Ok
+	)
+	check("A confirma", call(server, a, "ConfirmTrade", { TradeId = tradeId, Confirmed = true }, 0.4).Ok)
+	local both = call(server, b, "ConfirmTrade", { TradeId = tradeId, Confirmed = true }, 0.4)
+	check(
+		"dupla confirmação inicia countdown",
+		both.Ok and both.Data.State == "Countdown" and both.Data.CountdownEndsAt > 0
+	)
+	check("nada muda durante o countdown", profileOf(server, a).Inventory.Heroes[heroUid] ~= nil)
+
+	-- Mudança de oferta no meio do countdown reseta; a troca antiga não executa.
+	W.Step(2)
+	local changed = call(server, b, "SetTradeOffer", { TradeId = tradeId, Items = {}, MarketShards = 20 }, 0.4)
+	check("mudança reseta (Open, sem confirmações)", changed.Ok and changed.Data.State == "Open")
+	W.Step(T.CountdownSeconds + 2)
+	check("troca antiga NÃO executa", profileOf(server, a).Inventory.Heroes[heroUid] ~= nil)
+	call(server, a, "ConfirmTrade", { TradeId = tradeId, Confirmed = true }, 0.4)
+	call(server, b, "ConfirmTrade", { TradeId = tradeId, Confirmed = true }, 0.4)
+	W.Step(T.CountdownSeconds + 1)
+
+	check(
+		"A perdeu o herói e B o recebeu (atômico)",
+		profileOf(server, a).Inventory.Heroes[heroUid] == nil and countOf(profileOf(server, b).Inventory.Heroes) >= 1
+	)
+	local movedLevel = 0
+	for _, hero in profileOf(server, b).Inventory.Heroes do
+		if hero.HeroId == "cinder_apprentice" and hero.Source == "Trade" then
+			movedLevel = hero.Level
+		end
+	end
+	check("herói preservou Level e ganhou Source Trade", movedLevel == 22)
+	check(
+		"shards: A -100 +20, B +100 -20",
+		profileOf(server, a).Currencies.MarketShards == shardsA - 80
+			and profileOf(server, b).Currencies.MarketShards == shardsB + 80
+	)
+	check("A não perdeu o Soulbound", profileOf(server, a).Inventory.Heroes[soulUid] ~= nil)
+	check("estado Done para os dois", W.SentTo(a, "TradeUpdate")[#W.SentTo(a, "TradeUpdate")].State == "Done")
+	local auditA = trade.GetAudit(8101)
+	local auditB = trade.GetAudit(8102)
+	check(
+		"auditoria persistida só com UserIds",
+		#auditA == 1 and #auditB == 1 and auditA[1].With == 8102 and auditB[1].With == 8101
+	)
+	check("backend de auditoria é o injetado", trade.GetAuditBackendName() == "Fake" and env.Audit ~= nil)
+	check("sem erro em threads", #W.Errors == 0)
+end
+
+-- =====================================================================
+-- 9) Auction House: listar, compra concorrente (só 1 vence), proventos pelo Mailbox REAL
+-- =====================================================================
+do
+	local server, env = bootEtapa2()
+	local W = server.World
+	local service = server.Services.AuctionHouseService
+	local seller = addTrusted(server, 8201)
+	local buyer1 = addTrusted(server, 8202)
+	local buyer2 = addTrusted(server, 8203)
+	local heroUid = giveHero(server, seller, "umbral_regulator") -- Legendary: faixa 300..1500
+	local totalBefore = 0
+	for _, p in { seller, buyer1, buyer2 } do
+		totalBefore += profileOf(server, p).Currencies.MarketShards
+	end
+
+	local listed = call(
+		server,
+		seller,
+		"CreateAuctionListing",
+		{ Item = { Kind = "Hero", Uid = heroUid }, Price = 1000, TxId = tx() },
+		4
+	)
+	check(
+		"listagem criada com taxa 2% queimada",
+		listed.Ok and profileOf(server, seller).Currencies.MarketShards == 5000 - 20
+	)
+	check("item foi para o escrow", profileOf(server, seller).Inventory.Heroes[heroUid] == nil)
+	local listingId = listed.Data.ListingId
+	local seen = call(server, buyer1, "SearchAuction", { Kind = "", Rarity = "", Sort = "PriceAsc", Page = 1 }, 2.5)
+	check("B1 enxerga o anúncio na busca", seen.Ok and #seen.Data.Listings == 1)
+
+	env.Delay = 0.05
+	local out: any = {}
+	for slot, player in { one = buyer1, two = buyer2 } do
+		local remote =
+			W.game:GetService("ReplicatedStorage"):FindFirstChild("PSLRemotes"):FindFirstChild("BuyAuctionListing")
+		W.task.spawn(function()
+			out[slot] = remote.OnServerInvoke(player, { ListingId = listingId, TxId = tx() })
+		end)
+	end
+	W.Step(10)
+	env.Delay = 0
+	local oks = (if out.one ~= nil and out.one.Ok then 1 else 0) + (if out.two ~= nil and out.two.Ok then 1 else 0)
+	check("compra concorrente: exatamente 1 vence", out.one ~= nil and out.two ~= nil and oks == 1)
+	local winner = if out.one ~= nil and out.one.Ok then buyer1 else buyer2
+	local loser = if winner == buyer1 then buyer2 else buyer1
+	check(
+		"só o vencedor pagou 1000",
+		profileOf(server, winner).Currencies.MarketShards == 4000
+			and profileOf(server, loser).Currencies.MarketShards == 5000
+	)
+	W.Step(5)
+
+	-- Proventos e item chegam pelo Mailbox real e são resgatados via ClaimAllMail.
+	local sellerProfile = profileOf(server, seller)
+	local winnerProfile = profileOf(server, winner)
+	check(
+		"vendedor tem 1 carta de proventos",
+		#sellerProfile.Mailbox.Items == 1 and sellerProfile.Mailbox.Items[1].Reward.MarketShards == 900
+	)
+	check(
+		"comprador tem 1 carta com o herói",
+		#winnerProfile.Mailbox.Items == 1 and #winnerProfile.Mailbox.Items[1].Attachments.Heroes == 1
+	)
+	check("perdedor não recebeu carta", #profileOf(server, loser).Mailbox.Items == 0)
+	local claimedSeller = call(server, seller, "ClaimAllMail", { TxId = tx() }, 2)
+	check("vendedor resgata 900 shards", claimedSeller.Ok and sellerProfile.Currencies.MarketShards == 5000 - 20 + 900)
+	local claimedBuyer = call(server, winner, "ClaimAllMail", { TxId = tx() }, 2)
+	check("comprador resgata o herói", claimedBuyer.Ok)
+	local gotHero: any = nil
+	for _, hero in winnerProfile.Inventory.Heroes do
+		if hero.HeroId == "umbral_regulator" then
+			gotHero = hero
+		end
+	end
+	check(
+		"herói entregue com cooldown de revenda de 24 h",
+		gotHero ~= nil and gotHero.Source == "Auction" and gotHero.ResaleLockUntil > W.os.time() + 86000
+	)
+	local resale = call(
+		server,
+		winner,
+		"CreateAuctionListing",
+		{ Item = { Kind = "Hero", Uid = gotHero.Uid }, Price = 1000, TxId = tx() },
+		4
+	)
+	check("revenda imediata bloqueada", resale.Ok == false)
+	local totalAfter = 0
+	for _, p in { seller, buyer1, buyer2 } do
+		totalAfter += profileOf(server, p).Currencies.MarketShards
+	end
+	check("queimado = taxa de listagem 20 + imposto 100", totalBefore - totalAfter == 120)
+	check("anúncio fechado", service.ReadListing(listingId).Status == "Closed")
+	check("sem erro em threads", #W.Errors == 0)
+end
+
 print(string.format("\na1_two_players: %d ok, %d falhas", passed, failed))
 if failed > 0 then
 	error("a1_two_players falhou")

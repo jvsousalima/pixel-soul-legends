@@ -16,6 +16,7 @@ local PlayerLockService = require("@game/ServerScriptService/Server/Core/PlayerL
 local PrivateServerService = require("@game/ServerScriptService/Server/Core/PrivateServerService")
 local CombatEngine = require("@game/ServerScriptService/Server/Systems/CombatEngine")
 local ProgressionService = require("@game/ServerScriptService/Server/Systems/ProgressionService")
+local RaidService = require("@game/ServerScriptService/Server/Systems/RaidService")
 local GearCatalog = require("@game/ReplicatedStorage/Shared/Constants/GearCatalog")
 local CrestCatalog = require("@game/ReplicatedStorage/Shared/Constants/CrestCatalog")
 
@@ -60,6 +61,50 @@ local actions: { [string]: (player: Player, argument: any) -> any } = {
 			IsPrivateServer = PrivateServerService.IsPrivateServer(),
 			Gold = if profile ~= nil then profile.Currencies.Gold else -1,
 			HighestStageCleared = if profile ~= nil then profile.Account.HighestStageCleared else -1,
+		}
+	end,
+	-- Etapa 2 (Trade/Auction/Raid): destrava o Trust Gate e dá shards + 2 heróis negociáveis para o teste com 2 clientes.
+	PrepareMarket = function(player)
+		local profile = DataService.GetProfile(player)
+		assert(profile ~= nil, "sem perfil")
+		profile.Account.Level = 60
+		profile.Account.HighestChapterCleared = 6
+		profile.Account.ActivePlaySeconds = 4 * 3600
+		profile.Currencies.MarketShards += 5000
+		local granted = 0
+		PlayerLockService.RunLocked(player, function()
+			for _, heroId in { "umbral_regulator", "eclipse_gearwright" } do
+				if EconomyService.CreateUnit(player, "Hero", heroId, { Source = "Gacha" }) ~= nil then
+					granted += 1
+				end
+			end
+			return { Ok = true, Data = true }
+		end)
+		DataService.PushSection(player, "Account")
+		DataService.PushSection(player, "Currencies")
+		DataService.PushSection(player, "Inventory")
+		return granted
+	end,
+	-- Etapa 2: estado visto pelo servidor (correio, anúncios, shards, salas de raid) para comparar entre os 2 clientes.
+	Etapa2Probe = function(player)
+		local profile = DataService.GetProfile(player)
+		local heroCount = 0
+		if profile ~= nil then
+			for _ in profile.Inventory.Heroes do
+				heroCount += 1
+			end
+		end
+		return {
+			UserId = player.UserId,
+			MarketShards = if profile ~= nil then profile.Currencies.MarketShards else -1,
+			MailItems = if profile ~= nil then #profile.Mailbox.Items else -1,
+			ActiveListings = if profile ~= nil then #profile.Market.ActiveListingIds else -1,
+			HeroCount = heroCount,
+			RaidsCleared = if profile ~= nil then profile.Stats.RaidsCleared else -1,
+			RaidEntriesUsed = if profile ~= nil then profile.Modes.RaidEntriesUsed else -1,
+			RaidRooms = RaidService.GetRoomCount(),
+			BattleId = CombatEngine.GetBattleId(player),
+			Locked = PlayerLockService.IsLocked(player),
 		}
 	end,
 	Snapshot = function(player)

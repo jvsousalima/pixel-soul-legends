@@ -63,7 +63,7 @@ local function buildCreateCard(scroll: ScrollingFrame, trove: Trove.Trove, getCo
 	local limits = GuildTabBase.Limits()
 	local card = ModesWidgets.AutoCard(scroll, 2, Color.Brass)
 	ModesWidgets.Text(card, "CRIAR GUILDA", "Title", 1, Color.BrassHi, TextSize.Body)
-	local nameBox = textField(card, 2, `Nome ({limits.NameMin}-{limits.NameMax} letras ou números)`, limits.NameMax)
+	local nameBox = textField(card, 2, `Nome ({limits.NameMin}-{limits.NameMax})`, limits.NameMax)
 	local tagBox = textField(card, 3, `Tag ({limits.TagMin}-{limits.TagMax} letras ou números)`, limits.TagMax)
 	local hint = ModesWidgets.Text(card, "", "Muted", 4, Color.EmberHi, TextSize.Small)
 	local costLabel = ModesWidgets.Text(card, "", "Number", 5, Color.TealHi, TextSize.Small)
