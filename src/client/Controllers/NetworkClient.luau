@@ -75,6 +75,8 @@ local pvpResult: Signal.Signal<Types.PvPResultView> = Signal.new()
 local worldBossUpdate: Signal.Signal<Types.WorldBossView> = Signal.new()
 local guildUpdate: Signal.Signal<Types.GuildView?> = Signal.new()
 local guildInviteReceived: Signal.Signal<Types.GuildSummary> = Signal.new()
+local tradeUpdate: Signal.Signal<Types.TradeView?> = Signal.new()
+local tradeRequestReceived: Signal.Signal<Types.TradeRequestNotice> = Signal.new()
 
 local function connect(spec: NetworkSchema.ServerEventSpec, signal: any)
 	local remote = findRemote(spec.Name)
@@ -106,6 +108,8 @@ local NetworkClient: ClientTypes.NetworkClientApi = {
 		connect(ServerEvents.WorldBossUpdate, worldBossUpdate)
 		connect(ServerEvents.GuildUpdate, guildUpdate)
 		connect(ServerEvents.GuildInviteReceived, guildInviteReceived)
+		connect(ServerEvents.TradeUpdate, tradeUpdate)
+		connect(ServerEvents.TradeRequestReceived, tradeRequestReceived)
 	end,
 
 	GetInitialState = function()
@@ -291,6 +295,46 @@ local NetworkClient: ClientTypes.NetworkClientApi = {
 		return invoke(Requests.BuyGuildShopItem.Name, { ItemId = itemId, TxId = newTxId() })
 	end,
 
+	RequestTrade = function(userId)
+		return invoke(Requests.RequestTrade.Name, { UserId = userId })
+	end,
+	RespondTrade = function(tradeId, accept)
+		return invoke(Requests.RespondTrade.Name, { TradeId = tradeId, Accept = accept })
+	end,
+	SetTradeOffer = function(tradeId, items, marketShards)
+		return invoke(Requests.SetTradeOffer.Name, { TradeId = tradeId, Items = items, MarketShards = marketShards })
+	end,
+	ConfirmTrade = function(tradeId, confirmed)
+		return invoke(Requests.ConfirmTrade.Name, { TradeId = tradeId, Confirmed = confirmed })
+	end,
+	CancelTrade = function(tradeId)
+		return invoke(Requests.CancelTrade.Name, { TradeId = tradeId })
+	end,
+	GetAuctionOverview = function()
+		return invoke(Requests.GetAuctionOverview.Name, {})
+	end,
+	SearchAuction = function(kind, rarity, sort, page)
+		return invoke(Requests.SearchAuction.Name, { Kind = kind, Rarity = rarity, Sort = sort, Page = page })
+	end,
+	PreviewAuctionListing = function(item, price)
+		return invoke(Requests.PreviewAuctionListing.Name, { Item = item, Price = price })
+	end,
+	CreateAuctionListing = function(item, price)
+		return invoke(Requests.CreateAuctionListing.Name, { Item = item, Price = price, TxId = newTxId() })
+	end,
+	CancelAuctionListing = function(listingId)
+		return invoke(Requests.CancelAuctionListing.Name, { ListingId = listingId, TxId = newTxId() })
+	end,
+	BuyAuctionListing = function(listingId)
+		return invoke(Requests.BuyAuctionListing.Name, { ListingId = listingId, TxId = newTxId() })
+	end,
+	ClaimMail = function(mailId)
+		return invoke(Requests.ClaimMail.Name, { MailId = mailId, TxId = newTxId() })
+	end,
+	ClaimAllMail = function()
+		return invoke(Requests.ClaimAllMail.Name, { TxId = newTxId() })
+	end,
+
 	UseUltimate = function(battleId, slot)
 		fire(NetworkSchema.ClientEvents.UseUltimate.Name, { BattleId = battleId, Slot = slot })
 	end,
@@ -312,6 +356,8 @@ local NetworkClient: ClientTypes.NetworkClientApi = {
 	WorldBossUpdate = worldBossUpdate,
 	GuildUpdate = guildUpdate,
 	GuildInviteReceived = guildInviteReceived,
+	TradeUpdate = tradeUpdate,
+	TradeRequestReceived = tradeRequestReceived,
 }
 
 return NetworkClient

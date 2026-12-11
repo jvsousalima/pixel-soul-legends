@@ -154,6 +154,15 @@ export type ComplianceServiceApi = {
 	CanTradePaidItems: (player: Player) -> boolean,
 }
 
+-- [WAVE 4A] Rascunho de correio entregue por EconomyService.DeliverMail.
+export type MailDraft = {
+	Subject: string,
+	Body: string,
+	Reward: Types.RewardBundle,
+	Attachments: Types.MailAttachments?, -- instâncias inteiras (clonadas e validadas; Uids são reatribuídos no resgate)
+	ExpiresInSeconds: number?, -- nil = GameConstants.Mailbox.DefaultExpirySeconds
+}
+
 export type EconomyServiceApi = {
 	Init: () -> (),
 	Start: () -> (),
@@ -186,6 +195,14 @@ export type EconomyServiceApi = {
 	PreviewOffline: (player: Player) -> Types.OfflinePreview?,
 	-- Recalcula a taxa offline a partir do Power atual (chamado no logout e ao trocar o time).
 	SetOfflineRate: (player: Player, goldPerSecond: number, xpPerSecond: number) -> (),
+	-- [WAVE 4A] Entrega correio ao destinatário (online neste servidor, offline ou em outro servidor). PODE YIELDAR
+	-- (DataStore) quando o destinatário não está carregado aqui; seguro chamar dentro do lock de OUTRO jogador.
+	-- Retorna (true, nil) = gravado na caixa do jogador; (true, "Queued") = caixa de entrada pendente cross-server
+	-- (drenada no login e a cada ~60 s); (true, "MailboxFull") = caixa cheia, entrega fica pendente (nada se perde);
+	-- (false, motivo) = rascunho inválido ("InvalidDraft") ou armazenamento indisponível ("Unavailable"/"InboxFull").
+	DeliverMail: (userId: number, draft: MailDraft) -> (boolean, string?),
+	-- Idempotente por deliveryId (sempre via caixa pendente; online, drena na hora). Pode yieldar.
+	DeliverMailWithId: (userId: number, draft: MailDraft, deliveryId: string) -> (boolean, string?),
 }
 
 export type MonetizationServiceApi = {

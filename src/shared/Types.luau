@@ -690,11 +690,21 @@ export type TrustData = {
 }
 
 -- [ETAPA 2] Mailbox (devoluções da Auction House, prêmios de World Boss, compensações).
+-- Instâncias inteiras anexadas (devolução de anúncio da Auction House, entrega de compra, trade).
+-- Preservam Uid/rolls/reforge exatos; o resgate re-insere no inventário (checa capacidade).
+export type MailAttachments = {
+	Heroes: { HeroInstance }?,
+	Pets: { PetInstance }?,
+	Gear: { GearInstance }?,
+	Crests: { CrestInstance }?,
+}
+
 export type MailItem = {
 	Id: string,
 	Subject: string,
 	Body: string,
 	Reward: RewardBundle,
+	Attachments: MailAttachments?, -- [WAVE 4]
 	SentAt: number,
 	ExpiresAt: number, -- 0 = não expira
 	Claimed: boolean,
@@ -703,6 +713,7 @@ export type MailItem = {
 export type MailboxData = {
 	Items: { MailItem },
 	NextMailId: number,
+	AppliedIds: { [string]: number }?, -- [WAVE 4] deliveryIds já aplicados (deliveryId -> unix); poda ~45 dias
 }
 
 -- [ETAPA 2] Guilda.
@@ -945,6 +956,115 @@ export type InfiniteOverview = {
 	BestWave: number,
 	CheckpointWave: number,
 	CheckpointEvery: number,
+}
+
+-- =====================================================================
+-- [ETAPA 2 / WAVE 4] Trading atômico, Auction House e Mailbox
+-- =====================================================================
+
+export type TradeItemKind = "Hero" | "Pet" | "Gear" | "Crest"
+
+export type ItemRef = {
+	Kind: TradeItemKind,
+	Uid: string,
+}
+
+-- Visão compacta de um item negociável (o servidor monta; o cliente só exibe).
+export type TradeItemView = {
+	Kind: TradeItemKind,
+	Uid: string,
+	DefId: string,
+	Name: string,
+	Rarity: Rarity,
+	Level: number, -- Hero/Pet: nível; Gear: ReforgeLevel; Crest: 0
+	Awakened: boolean,
+	IsShiny: boolean,
+	IsSoulbound: boolean,
+	IsPaidOrigin: boolean,
+	ResaleLockUntil: number,
+	Tradable: boolean, -- false = bloqueado (Soulbound/PaidOrigin restrito/ResaleLock/Equipado/Locked/no time)
+	BlockedReason: string, -- "" quando Tradable
+}
+
+export type TradeSideView = {
+	UserId: number,
+	Name: string,
+	Items: { TradeItemView },
+	MarketShards: number,
+	Confirmed: boolean,
+}
+
+export type TradeState = "Pending" | "Open" | "Countdown" | "Done" | "Cancelled"
+
+export type TradeView = {
+	TradeId: string,
+	State: TradeState,
+	Mine: TradeSideView,
+	Theirs: TradeSideView,
+	CountdownEndsAt: number, -- unix (os.time com fração) em que a troca conclui; 0 fora de Countdown
+	DisparityWarning: boolean, -- valor aproximado >= GameConstants.Trade.DisparityWarningRatio
+	CancelReason: string, -- "" ou motivo curto (Cancelled)
+}
+
+export type TradeRequestNotice = {
+	TradeId: string,
+	FromUserId: number,
+	FromName: string,
+}
+
+export type PriceBand = {
+	Floor: number,
+	Ceiling: number,
+	Median: number, -- 0 = sem histórico (usa tabela base por raridade)
+}
+
+export type AuctionListingView = {
+	ListingId: string,
+	SellerUserId: number,
+	SellerName: string,
+	Item: TradeItemView,
+	Price: number, -- MarketShards
+	ExpiresAt: number,
+	IsMine: boolean,
+	Band: PriceBand,
+}
+
+export type AuctionPage = {
+	Listings: { AuctionListingView },
+	Page: number,
+	HasMore: boolean,
+}
+
+export type AuctionOverview = {
+	Unlocked: boolean, -- Trust gate
+	UnlockText: string,
+	MyListings: { AuctionListingView },
+	SlotsUsed: number,
+	SlotsMax: number,
+	SaleTax: number,
+	ListingFee: number,
+	DurationSeconds: number,
+}
+
+export type AuctionPreview = {
+	Allowed: boolean,
+	Reason: string, -- "" quando Allowed
+	Band: PriceBand,
+	ListingFeeAmount: number, -- cobrado e NÃO reembolsável
+	SaleTaxAmount: number, -- queimado na venda
+	NetProceeds: number,
+}
+
+export type AuctionBuyResult = {
+	Item: TradeItemView,
+	PricePaid: number,
+	Currencies: Currencies,
+}
+
+export type MailClaimResult = {
+	ClaimedIds: { string },
+	FailedIds: { string }, -- inventário cheio etc.; itens ficam na caixa
+	Currencies: Currencies,
 }
 
 export type ProfileData = {

@@ -48,6 +48,9 @@ local TeamMath = require("./TeamMath")
 local ComboIndicatorLogic = require("./ComboIndicatorLogic")
 local RaidHud = require("./RaidHud")
 local ModesModals = require("./ModesModals")
+local AuctionLogic = require("./AuctionLogic")
+local TradeData = require("./TradeData")
+local TradeLogic = require("./TradeLogic")
 
 type BattleView = ClientTypes.BattleView
 type MenuSpec = {
@@ -244,6 +247,8 @@ local function pendingTotalMore(): number
 		+ (pendingCounts.BadgesIndex or 0)
 		+ math.max(0, pendingCounts.CodesOffline or 0)
 		+ (pendingCounts.Guild or 0)
+		+ (pendingCounts.Trade or 0)
+		+ (pendingCounts.Mail or 0)
 end
 
 local function updatePending()
@@ -259,6 +264,8 @@ local function updatePending()
 		Shop = if Progress.VipDailyAvailable(view, now) then -1 else 0,
 		CodesOffline = if StateController.GetOffline() ~= nil then -1 else 0,
 		Guild = #StateController.GetGuildInvites(),
+		Trade = if StateController.GetTradeRequest() ~= nil then 1 else 0,
+		Mail = AuctionLogic.UnclaimedCount(TradeData.MailInputs(view.Mailbox), now),
 	}
 	local guildPill = barPills.GUILD
 	if guildPill ~= nil then
@@ -367,6 +374,12 @@ local function openMoreMenu()
 			PanelManager.Open("Guild", { Replace = true })
 		end)
 	end
+	add("Trade", "Gift", pendingCounts.Trade or 0, function()
+		PanelManager.Open("Trade", { Replace = true })
+	end)
+	add("Mercado e correio", "Shop", pendingCounts.Mail or 0, function()
+		PanelManager.Open("Auction", { Replace = true })
+	end)
 	add("Conquistas e Index", "Trophy", pendingCounts.BadgesIndex or 0, function()
 		PanelManager.Open("BadgesIndex", { Replace = true })
 	end)
@@ -2282,6 +2295,7 @@ function HUDController.Start()
 			or section == "Index"
 			or section == "Quests"
 			or section == "Monetization"
+			or section == "Mailbox"
 		then
 			updatePending()
 		elseif section == "Settings" then
@@ -2314,6 +2328,19 @@ function HUDController.Start()
 	end))
 	trove:Add(StateController.GuildInviteArrived:Connect(function(summary: Types.GuildSummary)
 		Toasts.Show("Info", `Convite de guilda: [{summary.Tag}] {summary.Name}.`)
+	end))
+	trove:Add(StateController.TradeRequestChanged:Connect(function(request: ClientTypes.PendingTradeRequest?)
+		updatePending()
+		if request ~= nil then
+			Toasts.Show("Info", `{request.Notice.FromName} quer trocar com você. Abra MORE > Trade.`)
+		end
+	end))
+	trove:Add(StateController.TradeChanged:Connect(function(view: Types.TradeView?)
+		if view ~= nil and view.State == "Done" then
+			Toasts.Show("Success", "Troca concluída!")
+		elseif view ~= nil and view.State == "Cancelled" then
+			Toasts.Show("Warning", TradeLogic.CancelReasonText(view.CancelReason))
+		end
 	end))
 	trove:Add(StateController.CombatEvent:Connect(onCombatEvent))
 	trove:Add(StateController.BattleEnded:Connect(function(view: BattleView, result: ClientTypes.BattleResultView)

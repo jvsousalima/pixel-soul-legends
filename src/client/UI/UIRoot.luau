@@ -32,6 +32,8 @@ local SummonPanel = require("./Panels/SummonPanel")
 local ForgePanel = require("./Panels/ForgePanel")
 local ModesPanel = require("./Panels/ModesPanel")
 local GuildPanel = require("./Panels/GuildPanel")
+local TradePanel = require("./Panels/TradePanel")
+local AuctionPanel = require("./Panels/AuctionPanel")
 local BadgesIndexPanel = require("./Panels/BadgesIndexPanel")
 local QuestsLoginPanel = require("./Panels/QuestsLoginPanel")
 local ShopPanel = require("./Panels/ShopPanel")
@@ -180,6 +182,8 @@ local UIRoot: ClientTypes.Controller = {
 					ForgePanel,
 					ModesPanel,
 					GuildPanel,
+					TradePanel,
+					AuctionPanel,
 					BadgesIndexPanel,
 					QuestsLoginPanel,
 					ShopPanel,

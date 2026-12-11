@@ -77,6 +77,19 @@
 	  ClaimGuildMission   -> Types.RewardBundle        -> Agente 2 (GuildService)
 	  AttackGuildBoss     -> Types.BattleStartPacket   -> Agente 2 (GuildService)
 	  BuyGuildShopItem    -> Types.GuildView           -> Agente 2 (GuildService)
+	  RequestTrade        -> Types.TradeView           -> Agente 2 (TradeService) [WAVE 4]
+	  RespondTrade        -> Types.TradeView?          -> Agente 2 (TradeService)
+	  SetTradeOffer       -> Types.TradeView           -> Agente 2 (TradeService)
+	  ConfirmTrade        -> Types.TradeView           -> Agente 2 (TradeService)
+	  CancelTrade         -> EmptyResult               -> Agente 2 (TradeService)
+	  GetAuctionOverview  -> Types.AuctionOverview     -> Agente 2 (AuctionHouseService)
+	  SearchAuction       -> Types.AuctionPage         -> Agente 2 (AuctionHouseService)
+	  PreviewAuctionListing -> Types.AuctionPreview    -> Agente 2 (AuctionHouseService)
+	  CreateAuctionListing -> Types.AuctionListingView -> Agente 2 (AuctionHouseService)
+	  CancelAuctionListing -> EmptyResult              -> Agente 2 (AuctionHouseService; devolve ao Mailbox)
+	  BuyAuctionListing   -> Types.AuctionBuyResult    -> Agente 2 (AuctionHouseService)
+	  ClaimMail           -> Types.MailClaimResult     -> Agente 1 (EconomyService/DataService)
+	  ClaimAllMail        -> Types.MailClaimResult     -> Agente 1 (EconomyService/DataService)
 	  EquipGear           -> EquipResult               -> Agente 3 (ProgressionService) [ETAPA 2]
 	  UnequipGear         -> EquipResult               -> Agente 3 (ProgressionService) [ETAPA 2]
 	  ReforgeGear         -> ReforgeResult             -> Agente 3 (ProgressionService) [ETAPA 2]
@@ -322,6 +335,59 @@ export type ClaimGuildMissionRequest = {
 
 export type BuyGuildShopItemRequest = {
 	ItemId: string,
+	TxId: string,
+}
+
+-- [WAVE 4] Trade, Auction House, Mailbox.
+export type RequestTradeRequest = {
+	UserId: number,
+}
+
+export type RespondTradeRequest = {
+	TradeId: string,
+	Accept: boolean,
+}
+
+export type SetTradeOfferRequest = {
+	TradeId: string,
+	Items: { Types.ItemRef }, -- 0..GameConstants.Trade.MaxItemsPerSide
+	MarketShards: number, -- 0..MaxTradeShards (inteiro)
+}
+
+export type ConfirmTradeRequest = {
+	TradeId: string,
+	Confirmed: boolean,
+}
+
+export type TradeIdRequest = {
+	TradeId: string,
+}
+
+export type SearchAuctionRequest = {
+	Kind: string, -- "" ou Hero/Pet/Gear/Crest
+	Rarity: string, -- "" ou raridade
+	Sort: string, -- "PriceAsc" | "PriceDesc" | "Newest"
+	Page: number, -- 1..GameConstants.Auction.MaxPages
+}
+
+export type PreviewAuctionListingRequest = {
+	Item: Types.ItemRef,
+	Price: number,
+}
+
+export type CreateAuctionListingRequest = {
+	Item: Types.ItemRef,
+	Price: number, -- MarketShards, inteiro, dentro da faixa
+	TxId: string,
+}
+
+export type ListingIdRequest = {
+	ListingId: string,
+	TxId: string,
+}
+
+export type ClaimMailRequest = {
+	MailId: string,
 	TxId: string,
 }
 
@@ -1045,6 +1111,175 @@ local function validateBuyGuildShopItem(payload: unknown): (BuyGuildShopItemRequ
 	return { ItemId = itemId, TxId = txId }, nil
 end
 
+local ITEM_KIND_SET = keySet({ "Hero", "Pet", "Gear", "Crest" })
+local ITEM_REF_KEYS = keySet({ "Kind", "Uid" })
+local function parseItemRef(value: unknown): Types.ItemRef?
+	local t = V.shape(value, ITEM_REF_KEYS)
+	if t == nil then
+		return nil
+	end
+	local kind = V.enum(t.Kind, ITEM_KIND_SET)
+	local uid = V.id(t.Uid)
+	if kind == nil or uid == nil then
+		return nil
+	end
+	return { Kind = kind :: Types.TradeItemKind, Uid = uid }
+end
+
+local REQUEST_TRADE_KEYS = keySet({ "UserId" })
+local function validateRequestTrade(payload: unknown): (RequestTradeRequest?, string?)
+	local t = V.shape(payload, REQUEST_TRADE_KEYS)
+	if t == nil then
+		return nil, "formato inválido"
+	end
+	local userId = V.integer(t.UserId, 1, 9007199254740991)
+	if userId == nil then
+		return nil, "campos inválidos"
+	end
+	return { UserId = userId }, nil
+end
+
+local RESPOND_TRADE_KEYS = keySet({ "TradeId", "Accept" })
+local function validateRespondTrade(payload: unknown): (RespondTradeRequest?, string?)
+	local t = V.shape(payload, RESPOND_TRADE_KEYS)
+	if t == nil then
+		return nil, "formato inválido"
+	end
+	local tradeId = V.id(t.TradeId)
+	local okAccept, accept = V.boolean(t.Accept)
+	if tradeId == nil or not okAccept then
+		return nil, "campos inválidos"
+	end
+	return { TradeId = tradeId, Accept = accept }, nil
+end
+
+local SET_TRADE_OFFER_KEYS = keySet({ "TradeId", "Items", "MarketShards" })
+local function validateSetTradeOffer(payload: unknown): (SetTradeOfferRequest?, string?)
+	local t = V.shape(payload, SET_TRADE_OFFER_KEYS)
+	if t == nil then
+		return nil, "formato inválido"
+	end
+	local tradeId = V.id(t.TradeId)
+	local shards = V.integer(t.MarketShards, 0, GameConstants.Auction.MaxPrice)
+	local raw = V.array(t.Items, GameConstants.Trade.MaxItemsPerSide)
+	if tradeId == nil or shards == nil or raw == nil then
+		return nil, "campos inválidos"
+	end
+	local items: { Types.ItemRef } = {}
+	local seen: { [string]: boolean } = {}
+	for _, entry in raw do
+		local ref = parseItemRef(entry)
+		if ref == nil or seen[ref.Uid] then
+			return nil, "item inválido"
+		end
+		seen[ref.Uid] = true
+		table.insert(items, ref)
+	end
+	return { TradeId = tradeId, Items = items, MarketShards = shards }, nil
+end
+
+local CONFIRM_TRADE_KEYS = keySet({ "TradeId", "Confirmed" })
+local function validateConfirmTrade(payload: unknown): (ConfirmTradeRequest?, string?)
+	local t = V.shape(payload, CONFIRM_TRADE_KEYS)
+	if t == nil then
+		return nil, "formato inválido"
+	end
+	local tradeId = V.id(t.TradeId)
+	local okConfirmed, confirmed = V.boolean(t.Confirmed)
+	if tradeId == nil or not okConfirmed then
+		return nil, "campos inválidos"
+	end
+	return { TradeId = tradeId, Confirmed = confirmed }, nil
+end
+
+local TRADE_ID_KEYS = keySet({ "TradeId" })
+local function validateTradeId(payload: unknown): (TradeIdRequest?, string?)
+	local t = V.shape(payload, TRADE_ID_KEYS)
+	if t == nil then
+		return nil, "formato inválido"
+	end
+	local tradeId = V.id(t.TradeId)
+	if tradeId == nil then
+		return nil, "campos inválidos"
+	end
+	return { TradeId = tradeId }, nil
+end
+
+local AUCTION_KIND_SET = keySet({ "", "Hero", "Pet", "Gear", "Crest" })
+local AUCTION_SORT_SET = keySet({ "PriceAsc", "PriceDesc", "Newest" })
+local SEARCH_AUCTION_KEYS = keySet({ "Kind", "Rarity", "Sort", "Page" })
+local function validateSearchAuction(payload: unknown): (SearchAuctionRequest?, string?)
+	local t = V.shape(payload, SEARCH_AUCTION_KEYS)
+	if t == nil then
+		return nil, "formato inválido"
+	end
+	local kind = V.enum(t.Kind, AUCTION_KIND_SET)
+	local rarity = if t.Rarity == "" then "" else V.enum(t.Rarity, RARITIES)
+	local sort = V.enum(t.Sort, AUCTION_SORT_SET)
+	local page = V.integer(t.Page, 1, GameConstants.Auction.MaxPages)
+	if kind == nil or rarity == nil or sort == nil or page == nil then
+		return nil, "campos inválidos"
+	end
+	return { Kind = kind, Rarity = rarity, Sort = sort, Page = page }, nil
+end
+
+local PREVIEW_AUCTION_KEYS = keySet({ "Item", "Price" })
+local function validatePreviewAuctionListing(payload: unknown): (PreviewAuctionListingRequest?, string?)
+	local t = V.shape(payload, PREVIEW_AUCTION_KEYS)
+	if t == nil then
+		return nil, "formato inválido"
+	end
+	local item = parseItemRef(t.Item)
+	local price = V.integer(t.Price, GameConstants.Auction.MinPrice, GameConstants.Auction.MaxPrice)
+	if item == nil or price == nil then
+		return nil, "campos inválidos"
+	end
+	return { Item = item, Price = price }, nil
+end
+
+local CREATE_AUCTION_KEYS = keySet({ "Item", "Price", "TxId" })
+local function validateCreateAuctionListing(payload: unknown): (CreateAuctionListingRequest?, string?)
+	local t = V.shape(payload, CREATE_AUCTION_KEYS)
+	if t == nil then
+		return nil, "formato inválido"
+	end
+	local item = parseItemRef(t.Item)
+	local price = V.integer(t.Price, GameConstants.Auction.MinPrice, GameConstants.Auction.MaxPrice)
+	local txId = V.txId(t.TxId)
+	if item == nil or price == nil or txId == nil then
+		return nil, "campos inválidos"
+	end
+	return { Item = item, Price = price, TxId = txId }, nil
+end
+
+local LISTING_ID_KEYS = keySet({ "ListingId", "TxId" })
+local function validateListingId(payload: unknown): (ListingIdRequest?, string?)
+	local t = V.shape(payload, LISTING_ID_KEYS)
+	if t == nil then
+		return nil, "formato inválido"
+	end
+	local listingId = V.id(t.ListingId)
+	local txId = V.txId(t.TxId)
+	if listingId == nil or txId == nil then
+		return nil, "campos inválidos"
+	end
+	return { ListingId = listingId, TxId = txId }, nil
+end
+
+local CLAIM_MAIL_KEYS = keySet({ "MailId", "TxId" })
+local function validateClaimMail(payload: unknown): (ClaimMailRequest?, string?)
+	local t = V.shape(payload, CLAIM_MAIL_KEYS)
+	if t == nil then
+		return nil, "formato inválido"
+	end
+	local mailId = V.id(t.MailId)
+	local txId = V.txId(t.TxId)
+	if mailId == nil or txId == nil then
+		return nil, "campos inválidos"
+	end
+	return { MailId = mailId, TxId = txId }, nil
+end
+
 local LOCK_KEYS = keySet({ "Uid", "Locked" })
 local function validateLockUnit(payload: unknown): (LockUnitRequest?, string?)
 	local t = V.shape(payload, LOCK_KEYS)
@@ -1344,6 +1579,24 @@ local Requests = table.freeze({
 	ClaimGuildMission = request("ClaimGuildMission", limit(4, 1), true, validateClaimGuildMission),
 	AttackGuildBoss = request("AttackGuildBoss", limit(2, 0.2), true, validateTxOnly),
 	BuyGuildShopItem = request("BuyGuildShopItem", limit(4, 1), true, validateBuyGuildShopItem),
+	RequestTrade = request("RequestTrade", limit(3, 0.3), true, validateRequestTrade),
+	RespondTrade = request("RespondTrade", limit(4, 0.5), true, validateRespondTrade),
+	SetTradeOffer = request("SetTradeOffer", limit(10, 3), true, validateSetTradeOffer),
+	ConfirmTrade = request("ConfirmTrade", limit(6, 2), true, validateConfirmTrade),
+	CancelTrade = request("CancelTrade", limit(4, 1), true, validateTradeId),
+	GetAuctionOverview = request("GetAuctionOverview", limit(4, 0.5), true, validateEmpty),
+	SearchAuction = request(
+		"SearchAuction",
+		limit(10, GameConstants.Auction.SearchesPerMinute / 60),
+		true,
+		validateSearchAuction
+	),
+	PreviewAuctionListing = request("PreviewAuctionListing", limit(10, 3), true, validatePreviewAuctionListing),
+	CreateAuctionListing = request("CreateAuctionListing", limit(3, 0.3), true, validateCreateAuctionListing),
+	CancelAuctionListing = request("CancelAuctionListing", limit(4, 0.5), true, validateListingId),
+	BuyAuctionListing = request("BuyAuctionListing", limit(4, 0.5), true, validateListingId),
+	ClaimMail = request("ClaimMail", limit(6, 2), true, validateClaimMail),
+	ClaimAllMail = request("ClaimAllMail", limit(2, 0.2), true, validateTxOnly),
 	EquipGear = request("EquipGear", limit(8, 3), true, validateEquipGear),
 	UnequipGear = request("UnequipGear", limit(8, 3), true, validateGearTx),
 	ReforgeGear = request("ReforgeGear", limit(6, 2), true, validateGearTx),
@@ -1404,6 +1657,9 @@ local ServerEvents = table.freeze({
 	-- [WAVE 3] GuildUpdate -> GuildView? (nil = saiu/foi expulso); GuildInviteReceived -> GuildSummary.
 	GuildUpdate = serverEvent("GuildUpdate"),
 	GuildInviteReceived = serverEvent("GuildInviteReceived"),
+	-- [WAVE 4] TradeUpdate -> TradeView? (nil = encerrada/fechada); TradeRequestReceived -> TradeRequestNotice.
+	TradeUpdate = serverEvent("TradeUpdate"),
+	TradeRequestReceived = serverEvent("TradeRequestReceived"),
 })
 
 -- Construtores de resposta (servidor) para manter o envelope consistente.

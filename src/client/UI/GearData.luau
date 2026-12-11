@@ -59,6 +59,16 @@ local function iconKeyFor(spriteKey: string, slot: string): string
 	return SLOT_ICON[slot] or "Question"
 end
 
+-- Ícone de um Gear/Crest só pelo id do catálogo (itens que chegam do servidor sem instância local).
+function GearData.IconFor(kind: string, defId: string): string
+	if kind == "Gear" then
+		local def = GearCatalog.Get(defId)
+		return if def ~= nil then iconKeyFor(def.SpriteKey, def.Slot :: string) else "Question"
+	end
+	local def = CrestCatalog.Get(defId)
+	return if def ~= nil then iconKeyFor(def.SpriteKey, "Crest") else "Question"
+end
+
 function GearData.GearItem(instance: Types.GearInstance): GearLogic.Item?
 	local def = GearCatalog.Get(instance.GearId)
 	if def == nil then

@@ -113,6 +113,21 @@ export type NetworkClientApi = {
 	AttackGuildBoss: () -> Response<Types.BattleStartPacket>,
 	BuyGuildShopItem: (itemId: string) -> Response<Types.GuildView>,
 
+	-- [WAVE 4] Trade, Auction House e Mailbox. TxId onde o schema exige é gerado aqui dentro.
+	RequestTrade: (userId: number) -> Response<Types.TradeView>,
+	RespondTrade: (tradeId: string, accept: boolean) -> Response<Types.TradeView?>,
+	SetTradeOffer: (tradeId: string, items: { Types.ItemRef }, marketShards: number) -> Response<Types.TradeView>,
+	ConfirmTrade: (tradeId: string, confirmed: boolean) -> Response<Types.TradeView>,
+	CancelTrade: (tradeId: string) -> Response<NetworkSchema.EmptyResult>,
+	GetAuctionOverview: () -> Response<Types.AuctionOverview>,
+	SearchAuction: (kind: string, rarity: string, sort: string, page: number) -> Response<Types.AuctionPage>,
+	PreviewAuctionListing: (item: Types.ItemRef, price: number) -> Response<Types.AuctionPreview>,
+	CreateAuctionListing: (item: Types.ItemRef, price: number) -> Response<Types.AuctionListingView>,
+	CancelAuctionListing: (listingId: string) -> Response<NetworkSchema.EmptyResult>,
+	BuyAuctionListing: (listingId: string) -> Response<Types.AuctionBuyResult>,
+	ClaimMail: (mailId: string) -> Response<Types.MailClaimResult>,
+	ClaimAllMail: () -> Response<Types.MailClaimResult>,
+
 	-- Sem resposta, sem yield.
 	UseUltimate: (battleId: string, slot: number) -> (),
 	SendActivityPing: (inputCount: number) -> (),
@@ -132,6 +147,8 @@ export type NetworkClientApi = {
 	WorldBossUpdate: Signal<Types.WorldBossView>,
 	GuildUpdate: Signal<Types.GuildView?>,
 	GuildInviteReceived: Signal<Types.GuildSummary>,
+	TradeUpdate: Signal<Types.TradeView?>,
+	TradeRequestReceived: Signal<Types.TradeRequestNotice>,
 }
 
 -- =====================================================================
@@ -177,6 +194,13 @@ export type BattleView = {
 	Result: BattleResultView?,
 }
 
+-- Convite de troca recebido: vale RequestExpirySeconds a partir de ReceivedAt (relógio do servidor).
+export type PendingTradeRequest = {
+	Notice: Types.TradeRequestNotice,
+	ReceivedAt: number,
+	ExpiresAt: number,
+}
+
 export type StateControllerApi = {
 	Init: () -> (),
 	Start: () -> (),
@@ -220,6 +244,12 @@ export type StateControllerApi = {
 	ApplyMyGuild: (view: Types.GuildView?) -> (),
 	SetGuildInvites: (invites: { Types.GuildSummary }) -> (),
 	RemoveGuildInvite: (guildId: string) -> (),
+	-- [WAVE 4] Troca atual (evento TradeUpdate ou resposta de Request) e convite pendente. Só leitura.
+	GetTrade: () -> Types.TradeView?,
+	GetTradeRequest: () -> PendingTradeRequest?, -- nil também quando o convite já venceu
+	-- A UI aplica aqui o TradeView que veio na resposta de um Request (nil = nenhuma troca).
+	ApplyTrade: (view: Types.TradeView?) -> (),
+	ClearTradeRequest: () -> (),
 
 	Ready: Signal<>,
 	SectionChanged: Signal<Types.ProfileSection>,
@@ -244,6 +274,8 @@ export type StateControllerApi = {
 	GuildChanged: Signal<Types.GuildView?>,
 	GuildInvitesChanged: Signal<{ Types.GuildSummary }>,
 	GuildInviteArrived: Signal<Types.GuildSummary>,
+	TradeChanged: Signal<Types.TradeView?>,
+	TradeRequestChanged: Signal<PendingTradeRequest?>,
 }
 
 -- =====================================================================
@@ -332,6 +364,8 @@ export type PanelId =
 	| "Forge"
 	| "Modes"
 	| "Guild"
+	| "Trade"
+	| "Auction"
 	| "BadgesIndex"
 	| "QuestsLogin"
 	| "Shop"

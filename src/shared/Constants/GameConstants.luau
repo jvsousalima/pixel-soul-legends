@@ -498,9 +498,25 @@ GameConstants.Auction = {
 	LevelsPerExtraSlot = 10,
 	ListingDurationSeconds = 24 * 3600,
 	ResaleCooldownSeconds = 24 * 3600,
+	-- Tabela base por raridade (MarketShards) quando não há histórico de vendas do item. [BASE]
+	BasePriceByRarity = {
+		Common = 5,
+		Rare = 25,
+		Epic = 120,
+		Legendary = 600,
+		Mythic = 3000,
+		Secret = 12000,
+		Divine = 40000,
+	},
+	MinPrice = 1,
+	MaxPrice = 100000000,
+	PageSize = 20,
+	MaxPages = 25,
+	SearchesPerMinute = 30,
 }
 
 GameConstants.Trade = {
+	RequestExpirySeconds = 60,
 	CountdownSeconds = 5,
 	MaxItemsPerSide = 8,
 	DisparityWarningRatio = 5,

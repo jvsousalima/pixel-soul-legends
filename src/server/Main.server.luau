@@ -153,6 +153,18 @@ local serviceEntries: { ServiceEntry } = {
 			return require("./Systems/GuildService")
 		end,
 	},
+	{
+		Name = "TradeService",
+		Load = function(): ServiceTypes.Service
+			return require("./Systems/TradeService")
+		end,
+	},
+	{
+		Name = "AuctionHouseService",
+		Load = function(): ServiceTypes.Service
+			return require("./Systems/AuctionHouseService")
+		end,
+	},
 	-- World (constrói lobby e arenas no Init, antes de qualquer perfil carregar)
 	{
 		Name = "ArenaBuilderService",

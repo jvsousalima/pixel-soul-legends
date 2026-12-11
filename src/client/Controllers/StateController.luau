@@ -64,6 +64,8 @@ local pvpResultReceived: Signal.Signal<Types.PvPResultView> = Signal.new()
 local guildChanged: Signal.Signal<Types.GuildView?> = Signal.new()
 local guildInvitesChanged: Signal.Signal<{ Types.GuildSummary }> = Signal.new()
 local guildInviteArrived: Signal.Signal<Types.GuildSummary> = Signal.new()
+local tradeChanged: Signal.Signal<Types.TradeView?> = Signal.new()
+local tradeRequestChanged: Signal.Signal<ClientTypes.PendingTradeRequest?> = Signal.new()
 
 -- [WAVE 2] Estado recebido por evento (a UI de modos também consulta o servidor por Request).
 local raidRoom: Types.RaidRoomView? = nil
@@ -126,6 +128,49 @@ local function onGuildInvite(summary: Types.GuildSummary)
 	end
 	setGuildInvites(kept)
 	guildInviteArrived:Fire(summary)
+end
+
+-- [WAVE 4] Troca atual e convite pendente (evento TradeUpdate/TradeRequestReceived ou resposta de Request).
+local currentTrade: Types.TradeView? = nil
+local tradeRequest: ClientTypes.PendingTradeRequest? = nil
+local tradeRequestToken = 0
+
+local function applyTrade(view: Types.TradeView?)
+	currentTrade = view
+	tradeChanged:Fire(view)
+	local request = tradeRequest
+	if view ~= nil and request ~= nil and request.Notice.TradeId == view.TradeId then
+		-- O convite virou troca (aceito) ou foi encerrado: não fica pendente.
+		tradeRequest = nil
+		tradeRequestChanged:Fire(nil)
+	end
+end
+
+local function clearTradeRequest()
+	if tradeRequest ~= nil then
+		tradeRequestToken += 1
+		tradeRequest = nil
+		tradeRequestChanged:Fire(nil)
+	end
+end
+
+local function onTradeRequest(notice: Types.TradeRequestNotice)
+	tradeRequestToken += 1
+	local token = tradeRequestToken
+	local now = Workspace:GetServerTimeNow()
+	local request: ClientTypes.PendingTradeRequest = {
+		Notice = notice,
+		ReceivedAt = now,
+		ExpiresAt = now + GameConstants.Trade.RequestExpirySeconds,
+	}
+	tradeRequest = request
+	tradeRequestChanged:Fire(request)
+	task.delay(GameConstants.Trade.RequestExpirySeconds, function()
+		if tradeRequestToken == token and tradeRequest == request then
+			tradeRequest = nil
+			tradeRequestChanged:Fire(nil)
+		end
+	end)
 end
 
 -- =====================================================================
@@ -557,6 +602,8 @@ local StateController: ClientTypes.StateControllerApi = {
 		end)
 		NetworkClient.GuildUpdate:Connect(applyMyGuild)
 		NetworkClient.GuildInviteReceived:Connect(onGuildInvite)
+		NetworkClient.TradeUpdate:Connect(applyTrade)
+		NetworkClient.TradeRequestReceived:Connect(onTradeRequest)
 	end,
 
 	Start = function()
@@ -628,6 +675,14 @@ local StateController: ClientTypes.StateControllerApi = {
 	ApplyMyGuild = applyMyGuild,
 	SetGuildInvites = setGuildInvites,
 	RemoveGuildInvite = removeGuildInvite,
+	GetTrade = function()
+		return currentTrade
+	end,
+	GetTradeRequest = function()
+		return tradeRequest
+	end,
+	ApplyTrade = applyTrade,
+	ClearTradeRequest = clearTradeRequest,
 
 	Ready = ready,
 	SectionChanged = sectionChanged,
@@ -648,6 +703,8 @@ local StateController: ClientTypes.StateControllerApi = {
 	GuildChanged = guildChanged,
 	GuildInvitesChanged = guildInvitesChanged,
 	GuildInviteArrived = guildInviteArrived,
+	TradeChanged = tradeChanged,
+	TradeRequestChanged = tradeRequestChanged,
 }
 
 return StateController

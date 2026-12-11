@@ -365,13 +365,27 @@ local function prunePurchaseIds(profile: ProfileData)
 	end
 end
 
+-- Poda no login: remove itens já resgatados e expirados SEM anexos. Itens com anexos (devoluções da Auction House,
+-- trades) nunca são apagados por vencimento (um item do jogador não pode sumir) e continuam resgatáveis. A poda
+-- nunca mexe em itens não vencidos, então uma caixa lotada jamais perde nada por aqui.
 local function pruneMailbox(profile: ProfileData)
 	local now = os.time()
 	local items = profile.Mailbox.Items
 	for index = #items, 1, -1 do
-		local expiresAt = items[index].ExpiresAt
-		if expiresAt > 0 and expiresAt <= now then
+		local item = items[index]
+		local expired = item.ExpiresAt > 0 and item.ExpiresAt <= now
+		if item.Claimed or (expired and item.Attachments == nil) then
 			table.remove(items, index)
+		end
+	end
+	-- Ids de entrega aplicados (idempotência cross-server) guardados por ~45 dias.
+	local applied = profile.Mailbox.AppliedIds
+	if applied ~= nil then
+		local cutoff = now - 45 * 86400
+		for id, at in applied do
+			if at < cutoff then
+				applied[id] = nil
+			end
 		end
 	end
 end

@@ -17,6 +17,7 @@
 ]]
 
 local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
 
 local Types = require("@game/ReplicatedStorage/Shared/Types")
 local GameConstants = require("@game/ReplicatedStorage/Shared/Constants/GameConstants")
@@ -24,17 +25,22 @@ local NetworkSchema = require("@game/ReplicatedStorage/Shared/Modules/NetworkSch
 local Trove = require("@game/ReplicatedStorage/Shared/Modules/Trove")
 local HeroCatalog: Types.Catalog<Types.HeroDef> = require("@game/ReplicatedStorage/Shared/Constants/HeroCatalog")
 local PetCatalog: Types.Catalog<Types.PetDef> = require("@game/ReplicatedStorage/Shared/Constants/PetCatalog")
+local GearCatalog = require("@game/ReplicatedStorage/Shared/Constants/GearCatalog")
+local CrestCatalog = require("@game/ReplicatedStorage/Shared/Constants/CrestCatalog")
 local GameEvents = require("../GameEvents")
 local ServerConstants = require("../ServerConstants")
 local ServiceTypes = require("../ServiceTypes")
 local AntiAbuseService = require("./AntiAbuseService")
 local DataService = require("./DataService")
 local NetworkService = require("./NetworkService")
+local PlayerLockService = require("./PlayerLockService")
 
 export type EntitlementProvider = {
 	OwnsGamepass: (player: Player, key: Types.GamepassKey) -> boolean,
 	IsVip: (player: Player) -> boolean,
 }
+
+export type MailDraft = ServiceTypes.MailDraft
 
 export type OfflineWindow = {
 	SecondsAway: number,
@@ -764,6 +770,920 @@ local function setOfflineRate(player: Player, goldPerSecond: number, xpPerSecond
 	profile.Offline.XpPerSecond = clean(xpPerSecond)
 end
 
+-- =====================================================================
+-- Mailbox (Wave 4A): entrega, caixa de entrada cross-server e resgate idempotente
+-- =====================================================================
+--[[
+	Entrega (DeliverMail):
+	- Destinatário carregado NESTE servidor e caixa com espaço: grava em Profile.Mailbox.Items dentro do lock.
+	- Caso contrário (offline, outro servidor, lock ocupado, caixa lotada): grava na caixa de entrada pendente
+	  (DataStore "MailInbox_v1", chave "u<UserId>") com deliveryId. Entrega repetida do mesmo deliveryId nunca duplica.
+	- A caixa pendente é drenada no login e a cada MAIL_DRAIN_INTERVAL s, nunca além de GameConstants.Mailbox.MaxItems:
+	  uma caixa lotada NUNCA apaga itens, as entregas novas esperam na caixa pendente.
+	- Item vindo da caixa pendente tem Id "d<deliveryId>"; ele só é confirmado (removido da pendente) MAIL_ACK_DELAY s
+	  depois de aplicado ao perfil (ou no logout), dando tempo do autosave do perfil. Enquanto isso o Id impede reaplicar.
+]]
+
+local MAIL = GameConstants.Mailbox
+local MAIL_STORE_NAME = "MailInbox_v1"
+local MAIL_PENDING_CAP = 200
+local MAIL_DONE_CAP = 300
+local MAIL_DONE_RETENTION_SECONDS = 14 * 86400
+local MAIL_DRAIN_INTERVAL = 60
+local MAIL_ACK_DELAY = 45
+local MAIL_MAX_ATTACHMENTS = 24
+local MAIL_MAX_REWARD_UNITS = 20
+local MAIL_SUBJECT_MAX = 60
+local MAIL_BODY_MAX = 400
+local MAIL_MAX_EXPIRY_SECONDS = 365 * 86400
+
+export type MailInboxBackend = {
+	Name: string,
+	Update: (key: string, transform: (old: any) -> any) -> boolean,
+	Get: (key: string) -> (boolean, any),
+}
+
+type PendingMail = {
+	DeliveryId: string,
+	Subject: string,
+	Body: string,
+	Reward: Types.RewardBundle,
+	Attachments: Types.MailAttachments?,
+	SentAt: number,
+	ExpiresAt: number,
+}
+
+local mailBackend: MailInboxBackend? = nil
+local mailCounter = 0
+local mailRandom = Random.new()
+local mailDraining: { [Player]: boolean } = setmetatable({}, { __mode = "k" }) :: any
+-- Player -> deliveryId -> instante em que foi aplicado ao perfil (ainda não confirmado na caixa pendente).
+local mailApplied: { [Player]: { [string]: number } } = setmetatable({}, { __mode = "k" }) :: any
+
+local function mailDeepCopy(value: any): any
+	if type(value) ~= "table" then
+		return value
+	end
+	local copy: { [any]: any } = {}
+	for key, entry in value :: { [any]: any } do
+		copy[key] = mailDeepCopy(entry)
+	end
+	return copy
+end
+
+local function inboxKey(userId: number): string
+	return `u{string.format("%d", userId)}`
+end
+
+local function createMemoryMailBackend(): MailInboxBackend
+	local data: { [string]: any } = {}
+	return {
+		Name = "Memory",
+		Update = function(key: string, transform: (old: any) -> any): boolean
+			local ok, result = pcall(transform, mailDeepCopy(data[key]))
+			if not ok then
+				return false
+			end
+			if result ~= nil then
+				data[key] = mailDeepCopy(result)
+			end
+			return true
+		end,
+		Get = function(key: string): (boolean, any)
+			return true, mailDeepCopy(data[key])
+		end,
+	}
+end
+
+local function createDataStoreMailBackend(): MailInboxBackend?
+	local dataStore: any = nil
+	local attempts = if RunService:IsStudio() then 1 else 3
+	for index = 1, attempts do
+		local ok = pcall(function()
+			local store = game:GetService("DataStoreService"):GetDataStore(MAIL_STORE_NAME) :: any
+			store:GetAsync("__probe")
+			dataStore = store
+		end)
+		if ok and dataStore ~= nil then
+			break
+		end
+		if index < attempts then
+			task.wait(index)
+		end
+	end
+	if dataStore == nil then
+		return nil
+	end
+	local function attempt(fn: () -> any): (boolean, any)
+		for index = 1, 3 do
+			local ok, result = pcall(fn)
+			if ok then
+				return true, result
+			end
+			if index < 3 then
+				task.wait(0.5 * index)
+			end
+		end
+		return false, nil
+	end
+	return {
+		Name = "DataStore",
+		Update = function(key: string, transform: (old: any) -> any): boolean
+			local ok = attempt(function(): any
+				return dataStore:UpdateAsync(key, transform)
+			end)
+			return ok
+		end,
+		Get = function(key: string): (boolean, any)
+			return attempt(function(): any
+				return dataStore:GetAsync(key)
+			end)
+		end,
+	}
+end
+
+local unavailableMailBackend: MailInboxBackend = {
+	Name = "Unavailable",
+	Update = function(_key: string, _transform: (old: any) -> any): boolean
+		return false
+	end,
+	Get = function(_key: string): (boolean, any)
+		return false, nil
+	end,
+}
+
+-- DataStore real; sem API só em Studio cai em memória. Em produção indisponível = falha tratada (nunca grava local).
+local function getMailBackend(): MailInboxBackend
+	if mailBackend ~= nil then
+		return mailBackend
+	end
+	local created = createDataStoreMailBackend()
+	if mailBackend ~= nil then
+		return mailBackend
+	end
+	if created ~= nil then
+		mailBackend = created
+		return created
+	end
+	if RunService:IsStudio() then
+		warn("[EconomyService] MailInbox: DataStore indisponível no Studio; usando fallback em memória.")
+		local memory = createMemoryMailBackend()
+		mailBackend = memory
+		return memory
+	end
+	warn("[EconomyService] MailInbox: DataStore indisponível; entregas offline falham até a API voltar.")
+	return unavailableMailBackend
+end
+
+local function newDeliveryId(userId: number): string
+	local ok, guid = pcall(function(): string
+		return (game:GetService("HttpService") :: any):GenerateGUID(false)
+	end)
+	if ok and type(guid) == "string" and #guid > 0 and #guid <= 40 then
+		return guid
+	end
+	mailCounter += 1
+	return string.format("%x-%x-%x-%x", os.time(), userId % 65536, mailCounter, mailRandom:NextInteger(0, 0xFFFFFF))
+end
+
+local function cleanText(value: unknown, maxLength: number): string?
+	if type(value) ~= "string" then
+		return nil
+	end
+	local text = value :: string
+	if #text > maxLength then
+		text = string.sub(text, 1, maxLength)
+	end
+	return text
+end
+
+local function cleanIdList(value: unknown, byId: { [string]: unknown }): { string }?
+	if type(value) ~= "table" then
+		return nil
+	end
+	local list: { string } = {}
+	for _, entry in value :: { unknown } do
+		if type(entry) ~= "string" or byId[entry] == nil then
+			return nil
+		end
+		table.insert(list, entry)
+	end
+	if #list > MAIL_MAX_REWARD_UNITS then
+		return nil
+	end
+	return list
+end
+
+-- Cópia validada do bundle (só campos conhecidos, quantias inteiras finitas). GearIds não é suportado.
+local function maxBalanceOf(currency: Types.CurrencyId): number
+	return CURRENCY.Rules[currency].MaxBalance
+end
+
+local function sanitizeMailReward(reward: unknown): Types.RewardBundle?
+	if type(reward) ~= "table" then
+		return nil
+	end
+	local source = reward :: { [string]: unknown }
+	local clean: Types.RewardBundle = {}
+	local function amount(key: string): number?
+		local value = source[key]
+		if value == nil then
+			return 0
+		end
+		if not isValidAmount(value) then
+			return nil
+		end
+		return value :: number
+	end
+	local gold, boundGems, marketShards, accountXp =
+		amount("Gold"), amount("BoundGems"), amount("MarketShards"), amount("AccountXp")
+	if gold == nil or boundGems == nil or marketShards == nil or accountXp == nil then
+		return nil
+	end
+	if gold > 0 then
+		clean.Gold = math.min(gold, maxBalanceOf("Gold"))
+	end
+	if boundGems > 0 then
+		clean.BoundGems = math.min(boundGems, maxBalanceOf("BoundGems"))
+	end
+	if marketShards > 0 then
+		clean.MarketShards = math.min(marketShards, maxBalanceOf("MarketShards"))
+	end
+	if accountXp > 0 then
+		clean.AccountXp = accountXp
+	end
+	if source.GearIds ~= nil and #(source.GearIds :: { unknown }) > 0 then
+		return nil
+	end
+	if source.HeroIds ~= nil then
+		local ids = cleanIdList(source.HeroIds, HeroCatalog.ById :: any)
+		if ids == nil then
+			return nil
+		end
+		if #ids > 0 then
+			clean.HeroIds = ids
+		end
+	end
+	if source.PetIds ~= nil then
+		local ids = cleanIdList(source.PetIds, PetCatalog.ById :: any)
+		if ids == nil then
+			return nil
+		end
+		if #ids > 0 then
+			clean.PetIds = ids
+		end
+	end
+	if source.TitleId ~= nil then
+		if type(source.TitleId) ~= "string" or #(source.TitleId :: string) > GameConstants.Network.MaxIdLength then
+			return nil
+		end
+		clean.TitleId = source.TitleId :: string
+	end
+	if source.Soulbound == true then
+		clean.Soulbound = true
+	end
+	return clean
+end
+
+local function validAttachmentList(list: unknown, idField: string, byId: { [string]: unknown }): { any }?
+	if list == nil then
+		return {}
+	end
+	if type(list) ~= "table" then
+		return nil
+	end
+	local copies: { any } = {}
+	for _, entry in list :: { unknown } do
+		if type(entry) ~= "table" then
+			return nil
+		end
+		local instance = entry :: { [string]: unknown }
+		local uid = instance.Uid
+		local defId = instance[idField]
+		if
+			type(uid) ~= "string"
+			or #(uid :: string) == 0
+			or #(uid :: string) > GameConstants.Network.MaxIdLength
+			or type(defId) ~= "string"
+			or byId[defId :: string] == nil
+			or type(instance.IsSoulbound) ~= "boolean"
+			or type(instance.IsPaidOrigin) ~= "boolean"
+			or type(instance.ResaleLockUntil) ~= "number"
+		then
+			return nil
+		end
+		table.insert(copies, mailDeepCopy(instance))
+	end
+	return copies
+end
+
+-- Clona e valida anexos. Retorna (copia|nil, valido). Tabela sem nenhum item vira nil.
+local function sanitizeAttachments(attachments: Types.MailAttachments?): (Types.MailAttachments?, boolean)
+	if attachments == nil then
+		return nil, true
+	end
+	if type(attachments) ~= "table" then
+		return nil, false
+	end
+	local heroes = validAttachmentList(attachments.Heroes, "HeroId", HeroCatalog.ById :: any)
+	local pets = validAttachmentList(attachments.Pets, "PetId", PetCatalog.ById :: any)
+	local gear = validAttachmentList(attachments.Gear, "GearId", GearCatalog.ById :: any)
+	local crests = validAttachmentList(attachments.Crests, "CrestId", CrestCatalog.ById :: any)
+	if heroes == nil or pets == nil or gear == nil or crests == nil then
+		return nil, false
+	end
+	local total = #heroes + #pets + #gear + #crests
+	if total > MAIL_MAX_ATTACHMENTS then
+		return nil, false
+	end
+	if total == 0 then
+		return nil, true
+	end
+	local clean: Types.MailAttachments = {}
+	if #heroes > 0 then
+		clean.Heroes = heroes
+	end
+	if #pets > 0 then
+		clean.Pets = pets
+	end
+	if #gear > 0 then
+		clean.Gear = gear
+	end
+	if #crests > 0 then
+		clean.Crests = crests
+	end
+	return clean, true
+end
+
+local function buildPendingMail(draft: ServiceTypes.MailDraft, deliveryId: string): PendingMail?
+	if type(draft) ~= "table" then
+		return nil
+	end
+	local subject = cleanText(draft.Subject, MAIL_SUBJECT_MAX)
+	local body = cleanText(draft.Body, MAIL_BODY_MAX)
+	local reward = sanitizeMailReward(draft.Reward)
+	if subject == nil or body == nil or reward == nil then
+		return nil
+	end
+	local attachments, attachmentsOk = sanitizeAttachments(draft.Attachments)
+	if not attachmentsOk then
+		return nil
+	end
+	local lifetime = MAIL.DefaultExpirySeconds
+	local requested = draft.ExpiresInSeconds
+	if requested ~= nil then
+		if type(requested) ~= "number" or requested ~= requested or requested <= 0 or requested == math.huge then
+			return nil
+		end
+		lifetime = math.min(math.floor(requested), MAIL_MAX_EXPIRY_SECONDS)
+	end
+	local now = os.time()
+	return {
+		DeliveryId = deliveryId,
+		Subject = subject,
+		Body = body,
+		Reward = reward,
+		Attachments = attachments,
+		SentAt = now,
+		ExpiresAt = now + math.max(1, lifetime),
+	}
+end
+
+local function appliedIdsOf(profile: Types.ProfileData): { [string]: number }
+	local ids = profile.Mailbox.AppliedIds
+	if ids == nil then
+		ids = {}
+		profile.Mailbox.AppliedIds = ids
+	end
+	return ids :: { [string]: number }
+end
+
+local function appendMailItem(profile: Types.ProfileData, id: string, mail: PendingMail)
+	table.insert(profile.Mailbox.Items, {
+		Id = id,
+		Subject = mail.Subject,
+		Body = mail.Body,
+		Reward = mailDeepCopy(mail.Reward),
+		Attachments = mailDeepCopy(mail.Attachments),
+		SentAt = mail.SentAt,
+		ExpiresAt = mail.ExpiresAt,
+		Claimed = false,
+	})
+end
+
+-- Grava na caixa pendente. Idempotente por deliveryId. Retorna (true, nil) ou (false, "Unavailable" | "InboxFull").
+local function enqueueMail(userId: number, mail: PendingMail): (boolean, string?)
+	local outcome = ""
+	local reached = getMailBackend().Update(inboxKey(userId), function(old: any): any
+		outcome = ""
+		local inbox: { Pending: { PendingMail }, Done: { [string]: number } } = if type(old) == "table"
+			then old
+			else { Pending = {}, Done = {} }
+		if type(inbox.Pending) ~= "table" then
+			inbox.Pending = {}
+		end
+		if type(inbox.Done) ~= "table" then
+			inbox.Done = {}
+		end
+		if inbox.Done[mail.DeliveryId] ~= nil then
+			outcome = "Duplicate"
+			return nil
+		end
+		for _, entry in inbox.Pending do
+			if entry.DeliveryId == mail.DeliveryId then
+				outcome = "Duplicate"
+				return nil
+			end
+		end
+		if #inbox.Pending >= MAIL_PENDING_CAP then
+			outcome = "InboxFull"
+			return nil
+		end
+		table.insert(inbox.Pending, mailDeepCopy(mail))
+		outcome = "Added"
+		return inbox
+	end)
+	if not reached then
+		return false, "Unavailable"
+	end
+	if outcome == "InboxFull" then
+		return false, "InboxFull"
+	end
+	return true, nil
+end
+
+-- Remove da caixa pendente (e registra em Done) as entregas já aplicadas e seguras.
+local function ackMail(userId: number, deliveryIds: { string }): boolean
+	if #deliveryIds == 0 then
+		return true
+	end
+	local now = os.time()
+	return getMailBackend().Update(inboxKey(userId), function(old: any): any
+		if type(old) ~= "table" then
+			return nil
+		end
+		local inbox = old :: { [string]: any }
+		local pending: { PendingMail } = if type(inbox.Pending) == "table" then inbox.Pending else {}
+		local done: { [string]: number } = if type(inbox.Done) == "table" then inbox.Done else {}
+		local ackSet: { [string]: boolean } = {}
+		for _, id in deliveryIds do
+			ackSet[id] = true
+			done[id] = now
+		end
+		local kept: { PendingMail } = {}
+		for _, entry in pending do
+			if not ackSet[entry.DeliveryId] then
+				table.insert(kept, entry)
+			end
+		end
+		local cutoff = now - MAIL_DONE_RETENTION_SECONDS
+		local count = 0
+		for id, at in done do
+			if at < cutoff then
+				done[id] = nil
+			else
+				count += 1
+			end
+		end
+		if count > MAIL_DONE_CAP then
+			local ordered: { { Id: string, At: number } } = {}
+			for id, at in done do
+				table.insert(ordered, { Id = id, At = at })
+			end
+			table.sort(ordered, function(a, b)
+				return a.At < b.At
+			end)
+			for index = 1, count - MAIL_DONE_CAP do
+				done[ordered[index].Id] = nil
+			end
+		end
+		inbox.Pending = kept
+		inbox.Done = done
+		return inbox
+	end)
+end
+
+local function ackAppliedMail(player: Player, userId: number, force: boolean): boolean
+	local applied = mailApplied[player]
+	if applied == nil then
+		return true
+	end
+	local now = os.time()
+	local ready: { string } = {}
+	for id, at in applied do
+		if force or now - at >= MAIL_ACK_DELAY then
+			table.insert(ready, id)
+		end
+	end
+	if #ready == 0 then
+		return true
+	end
+	if ackMail(userId, ready) then
+		for _, id in ready do
+			applied[id] = nil
+		end
+		return true
+	end
+	return false
+end
+
+-- Aplica ao perfil as entregas pendentes (até o espaço livre) e confirma as antigas. Pode yieldar (DataStore).
+local function drainMail(player: Player)
+	if mailDraining[player] == true then
+		return
+	end
+	mailDraining[player] = true
+	local userId = player.UserId
+	local reached, inbox = getMailBackend().Get(inboxKey(userId))
+	if reached and type(inbox) == "table" and type(inbox.Pending) == "table" and #inbox.Pending > 0 then
+		local pending = inbox.Pending :: { PendingMail }
+		PlayerLockService.RunLocked(player, function(): Types.Response<boolean>
+			local profile = profileOf(player)
+			if profile == nil then
+				return NetworkSchema.Ok(false)
+			end
+			local applied = mailApplied[player]
+			if applied == nil then
+				applied = {}
+				mailApplied[player] = applied
+			end
+			local items = profile.Mailbox.Items
+			local persisted = appliedIdsOf(profile)
+			local changed = false
+			for _, mail in pending do
+				if applied[mail.DeliveryId] == nil then
+					if persisted[mail.DeliveryId] ~= nil then
+						-- Já entregue em sessão anterior (e talvez resgatado): só confirma na caixa pendente.
+						applied[mail.DeliveryId] = os.time()
+					else
+						local id = "d" .. mail.DeliveryId
+						local present = false
+						for _, item in items do
+							if item.Id == id then
+								present = true
+								break
+							end
+						end
+						if present then
+							persisted[mail.DeliveryId] = os.time()
+							applied[mail.DeliveryId] = os.time()
+						elseif #items < MAIL.MaxItems then
+							appendMailItem(profile, id, mail)
+							persisted[mail.DeliveryId] = os.time()
+							applied[mail.DeliveryId] = os.time()
+							changed = true
+						end
+					end
+				end
+			end
+			if changed then
+				DataService.PushSection(player, "Mailbox")
+			end
+			return NetworkSchema.Ok(changed)
+		end)
+	end
+	if player.Parent == Players then
+		ackAppliedMail(player, userId, false)
+	end
+	mailDraining[player] = nil
+end
+
+local function validUserId(userId: unknown): boolean
+	return type(userId) == "number" and userId == userId and userId > 0 and (userId :: number) % 1 == 0
+end
+
+-- Entrega direta (sem deliveryId do chamador): grava no perfil online com espaço, no lock. Retorna true se gravou.
+local function deliverDirect(player: Player, mail: PendingMail): (boolean, boolean)
+	local profile = profileOf(player)
+	if profile == nil then
+		return false, false
+	end
+	local delivered = false
+	local full = false
+	PlayerLockService.RunLocked(player, function(): Types.Response<boolean>
+		if #profile.Mailbox.Items >= MAIL.MaxItems then
+			full = true
+			return NetworkSchema.Ok(false)
+		end
+		local number = profile.Mailbox.NextMailId
+		profile.Mailbox.NextMailId = number + 1
+		appendMailItem(profile, "m" .. string.format("%d", number), mail)
+		delivered = true
+		DataService.PushSection(player, "Mailbox")
+		return NetworkSchema.Ok(true)
+	end)
+	return delivered, full
+end
+
+-- Entrega com deliveryId do chamador: SEMPRE passa pela caixa pendente (fonte única de dedupe) e depois drena o
+-- jogador se ele estiver online aqui. Idempotente: repetir o mesmo deliveryId nunca cria outro correio.
+local function deliverMailWithId(userId: number, draft: ServiceTypes.MailDraft, deliveryId: string): (boolean, string?)
+	if not validUserId(userId) or type(deliveryId) ~= "string" or #deliveryId == 0 or #deliveryId > 40 then
+		return false, "InvalidDraft"
+	end
+	local mail = buildPendingMail(draft, deliveryId)
+	if mail == nil then
+		return false, "InvalidDraft"
+	end
+	local player = Players:GetPlayerByUserId(userId)
+	local profile = if player ~= nil then profileOf(player) else nil
+	if profile ~= nil and profile.Mailbox.AppliedIds ~= nil and profile.Mailbox.AppliedIds[deliveryId] ~= nil then
+		return true, nil
+	end
+	local ok, reason = enqueueMail(userId, mail)
+	if not ok then
+		return false, reason
+	end
+	if player == nil or profile == nil then
+		return true, "Queued"
+	end
+	drainMail(player)
+	local applied = mailApplied[player]
+	if (applied ~= nil and applied[deliveryId] ~= nil) or appliedIdsOf(profile)[deliveryId] ~= nil then
+		return true, nil
+	end
+	return true, if #profile.Mailbox.Items >= MAIL.MaxItems then "MailboxFull" else "Queued"
+end
+
+-- Sem deliveryId: id novo a cada chamada. Online com espaço grava direto (sem yield); senão usa a caixa pendente.
+local function deliverMail(userId: number, draft: ServiceTypes.MailDraft): (boolean, string?)
+	if not validUserId(userId) then
+		return false, "InvalidDraft"
+	end
+	local deliveryId = newDeliveryId(userId)
+	local mail = buildPendingMail(draft, deliveryId)
+	if mail == nil then
+		return false, "InvalidDraft"
+	end
+	local player = Players:GetPlayerByUserId(userId)
+	local full = false
+	if player ~= nil then
+		local delivered, wasFull = deliverDirect(player, mail)
+		if delivered then
+			return true, nil
+		end
+		full = wasFull
+	end
+	local ok, reason = enqueueMail(userId, mail)
+	if not ok then
+		return false, reason
+	end
+	if player ~= nil and not full then
+		task.spawn(drainMail, player)
+	end
+	return true, if full then "MailboxFull" else "Queued"
+end
+
+-- ---------------------------------------------------------------------
+-- Resgate
+-- ---------------------------------------------------------------------
+
+local function countEntries(map: { [string]: unknown }): number
+	local count = 0
+	for _ in map do
+		count += 1
+	end
+	return count
+end
+
+local function listSize(list: { unknown }?): number
+	if list == nil then
+		return 0
+	end
+	return #list
+end
+
+local function claimCapacity(player: Player, base: number, gamepass: Types.GamepassKey, bonus: number): number
+	if entitlements.OwnsGamepass(player, gamepass) then
+		return base + bonus
+	end
+	return base
+end
+
+local function isMailExpired(item: Types.MailItem): boolean
+	return item.ExpiresAt > 0 and item.ExpiresAt <= os.time()
+end
+
+-- Aplica UM correio por inteiro (tudo-ou-nada). Dentro do lock, sem yield. Retorna (true) ou (false, "InventoryFull").
+local function applyMailItem(player: Player, profile: Types.ProfileData, item: Types.MailItem): (boolean, string?)
+	local inventory = GameConstants.Inventory
+	local attachments = item.Attachments
+	local reward = item.Reward
+	local heroNeed = listSize(reward.HeroIds) + (if attachments ~= nil then listSize(attachments.Heroes) else 0)
+	local petNeed = listSize(reward.PetIds) + (if attachments ~= nil then listSize(attachments.Pets) else 0)
+	local gearNeed = if attachments ~= nil then listSize(attachments.Gear) else 0
+	local crestNeed = if attachments ~= nil then listSize(attachments.Crests) else 0
+	if
+		(
+			heroNeed > 0
+			and countEntries(profile.Inventory.Heroes :: any) + heroNeed
+				> claimCapacity(player, inventory.BaseHeroCapacity, "BiggerBag", inventory.BiggerBagBonus)
+		)
+		or (petNeed > 0 and countEntries(profile.Inventory.Pets :: any) + petNeed > claimCapacity(
+			player,
+			inventory.BasePetCapacity,
+			"MorePetStorage",
+			inventory.MorePetStorageBonus
+		))
+		or (gearNeed > 0 and countEntries(profile.Inventory.Gear :: any) + gearNeed > claimCapacity(
+			player,
+			inventory.BaseGearCapacity,
+			"BiggerBag",
+			inventory.BiggerBagBonus
+		))
+		or (
+			crestNeed > 0
+			and countEntries(profile.Inventory.Crests :: any) + crestNeed
+				> claimCapacity(player, inventory.BaseCrestCapacity, "BiggerBag", inventory.BiggerBagBonus)
+		)
+	then
+		return false, "InventoryFull"
+	end
+
+	-- Moedas além de MaxBalance nunca são engolidas: o correio fica na caixa até haver espaço.
+	local capped: { Types.CurrencyId } = { "Gold", "BoundGems", "MarketShards" }
+	for _, currency in capped do
+		local amount = (reward :: any)[currency]
+		if type(amount) == "number" and amount > 0 then
+			if profile.Currencies[currency] + amount > maxBalanceOf(currency :: Types.CurrencyId) then
+				return false, "CurrencyFull"
+			end
+		end
+	end
+
+	-- Daqui em diante nada falha: a capacidade de tudo já foi garantida.
+	if attachments ~= nil then
+		local delta = DataService.NewInventoryDelta()
+		local indexChanged = false
+		local heroesList: { Types.HeroInstance } = attachments.Heroes or {}
+		for _, source in heroesList do
+			local hero: Types.HeroInstance = mailDeepCopy(source)
+			hero.Uid = DataService.NewUid(profile, "h")
+			hero.GearUids = {}
+			hero.CrestUid = nil
+			hero.Locked = false
+			profile.Inventory.Heroes[hero.Uid] = hero
+			indexChanged = indexChanged or not profile.Index.Heroes[hero.HeroId]
+			profile.Index.Heroes[hero.HeroId] = true
+			table.insert(delta.HeroesUpsert, hero)
+		end
+		local petsList: { Types.PetInstance } = attachments.Pets or {}
+		for _, source in petsList do
+			local pet: Types.PetInstance = mailDeepCopy(source)
+			pet.Uid = DataService.NewUid(profile, "p")
+			pet.Locked = false
+			profile.Inventory.Pets[pet.Uid] = pet
+			indexChanged = indexChanged or not profile.Index.Pets[pet.PetId]
+			profile.Index.Pets[pet.PetId] = true
+			if pet.IsShiny then
+				indexChanged = indexChanged or not profile.Index.ShinyPets[pet.PetId]
+				profile.Index.ShinyPets[pet.PetId] = true
+			end
+			table.insert(delta.PetsUpsert, pet)
+		end
+		local gearList: { Types.GearInstance } = attachments.Gear or {}
+		for _, source in gearList do
+			local gear: Types.GearInstance = mailDeepCopy(source)
+			gear.Uid = DataService.NewUid(profile, "g")
+			gear.EquippedTo = nil
+			gear.Locked = false
+			profile.Inventory.Gear[gear.Uid] = gear
+			table.insert(delta.GearUpsert, gear)
+		end
+		local crestsList: { Types.CrestInstance } = attachments.Crests or {}
+		for _, source in crestsList do
+			local crest: Types.CrestInstance = mailDeepCopy(source)
+			crest.Uid = DataService.NewUid(profile, "c")
+			crest.EquippedTo = nil
+			crest.Locked = false
+			profile.Inventory.Crests[crest.Uid] = crest
+			table.insert(delta.CrestsUpsert, crest)
+		end
+		DataService.PushInventoryDelta(player, delta)
+		if indexChanged then
+			DataService.PushSection(player, "Index")
+		end
+	end
+
+	grant(player, reward, {
+		Source = "Mail",
+		Reason = "Correio: " .. item.Subject,
+		ShowPopup = false,
+	})
+
+	-- Só depois de tudo aplicado.
+	item.Claimed = true
+	local items = profile.Mailbox.Items
+	local position = table.find(items, item)
+	if position ~= nil then
+		table.remove(items, position)
+	end
+	return true, nil
+end
+
+local function mailClaimResult(
+	profile: Types.ProfileData,
+	claimed: { string },
+	failed: { string }
+): Types.MailClaimResult
+	return { ClaimedIds = claimed, FailedIds = failed, Currencies = table.clone(profile.Currencies) }
+end
+
+local function handleClaimMail(
+	player: Player,
+	request: NetworkSchema.ClaimMailRequest
+): Types.Response<Types.MailClaimResult>
+	local profile = profileOf(player)
+	if profile == nil then
+		return NetworkSchema.Fail("NotReady", "perfil ainda não carregado")
+	end
+	local target: Types.MailItem? = nil
+	for _, item in profile.Mailbox.Items do
+		if item.Id == request.MailId then
+			target = item
+			break
+		end
+	end
+	if target == nil then
+		return NetworkSchema.Fail("NotFound", "correio não encontrado")
+	end
+	if target.Claimed then
+		return NetworkSchema.Fail("AlreadyClaimed", "correio já resgatado")
+	end
+	if isMailExpired(target) and target.Attachments == nil then
+		return NetworkSchema.Fail("Expired", "correio expirado")
+	end
+	local ok = applyMailItem(player, profile, target)
+	if ok then
+		DataService.PushSection(player, "Mailbox")
+		return NetworkSchema.Ok(mailClaimResult(profile, { request.MailId }, {}))
+	end
+	return NetworkSchema.Ok(mailClaimResult(profile, {}, { request.MailId }))
+end
+
+local function handleClaimAllMail(
+	player: Player,
+	_request: NetworkSchema.TxOnlyRequest
+): Types.Response<Types.MailClaimResult>
+	local profile = profileOf(player)
+	if profile == nil then
+		return NetworkSchema.Fail("NotReady", "perfil ainda não carregado")
+	end
+	local snapshot = table.clone(profile.Mailbox.Items)
+	local claimed: { string } = {}
+	local failed: { string } = {}
+	for _, item in snapshot do
+		if not item.Claimed and not (isMailExpired(item) and item.Attachments == nil) then
+			local ok = applyMailItem(player, profile, item)
+			if ok then
+				table.insert(claimed, item.Id)
+			else
+				table.insert(failed, item.Id)
+			end
+		end
+	end
+	if #claimed > 0 then
+		DataService.PushSection(player, "Mailbox")
+	end
+	return NetworkSchema.Ok(mailClaimResult(profile, claimed, failed))
+end
+
+local function registerMailHandlers()
+	NetworkService.HandleRequest(NetworkSchema.Requests.ClaimMail, { UsePlayerLock = true }, handleClaimMail)
+	NetworkService.HandleRequest(NetworkSchema.Requests.ClaimAllMail, { UsePlayerLock = true }, handleClaimAllMail)
+end
+
+local function startMail()
+	registerMailHandlers()
+	trove:Add(GameEvents.ProfileLoaded:Connect(function(player: Player, _data: Types.ProfileData)
+		task.spawn(drainMail, player)
+	end))
+	trove:Add(GameEvents.ProfileReleasing:Connect(function(player: Player, _data: Types.ProfileData)
+		local userId = player.UserId
+		task.spawn(function()
+			-- Se a confirmação falhar, mantém mailApplied (nunca reaplica nesta sessão) e o AppliedIds do perfil cobre o resto.
+			if ackAppliedMail(player, userId, true) then
+				mailApplied[player] = nil
+			end
+			mailDraining[player] = nil
+		end)
+	end))
+	local running = true
+	trove:Add(function()
+		running = false
+	end)
+	task.spawn(function()
+		while running do
+			task.wait(MAIL_DRAIN_INTERVAL)
+			for _, player in Players:GetPlayers() do
+				if profileOf(player) ~= nil then
+					task.spawn(drainMail, player)
+				end
+			end
+		end
+	end)
+end
+
 local function registerHandlers()
 	NetworkService.HandleRequest(
 		NetworkSchema.Requests.ClaimOfflineRewards,
@@ -806,6 +1726,7 @@ local function start()
 		PreviewOffline = previewOffline,
 	})
 	registerHandlers()
+	startMail()
 
 	trove:Connect(Players.PlayerAdded, onPlayerAdded)
 	trove:Connect(Players.PlayerRemoving, onPlayerRemoving)
@@ -829,6 +1750,11 @@ local EconomyService = {
 	ApplyStageModifiers = applyStageModifiers,
 	PreviewOffline = previewOffline,
 	SetOfflineRate = setOfflineRate,
+	DeliverMail = deliverMail,
+	DeliverMailWithId = deliverMailWithId,
+	SetMailInboxBackend = function(backend: MailInboxBackend?)
+		mailBackend = backend
+	end,
 	-- Extras
 	GetFriendsInServer = getFriendsInServer,
 	SetEntitlementProvider = function(provider: EntitlementProvider)
