@@ -43,12 +43,12 @@ local MarketItems = require("./MarketItems")
 local MarketStore = require("./MarketStore")
 
 local A = GameConstants.Auction
-local MIN_HISTORY = 8 -- vendas DISTINTAS (par comprador/vendedor) mínimas para a mediana valer (anti wash-trading)
-local TRIM_FRACTION = 0.1 -- descarta 10% de cada ponta (20% no total) antes da mediana
-local PENDING_TIMEOUT_SECONDS = 120
-local MAX_BACKOFF_SECONDS = 3600
+local MIN_HISTORY = GameConstants.Auction.MinHistory
+local TRIM_FRACTION = GameConstants.Auction.TrimFraction
+local PENDING_TIMEOUT_SECONDS = GameConstants.Auction.PendingTimeoutSeconds
+local MAX_BACKOFF_SECONDS = GameConstants.Auction.MaxBackoffSeconds
 local HISTORY_CACHE_SECONDS = 30
-local RESERVE_TIMEOUT_SECONDS = 60
+local RESERVE_TIMEOUT_SECONDS = GameConstants.Auction.ReserveTimeoutSeconds
 local SWEEP_SECONDS = 60
 local SWEEP_BATCH = 20
 local RETRY_SECONDS = 120

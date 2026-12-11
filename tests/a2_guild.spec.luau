@@ -215,7 +215,7 @@ do
 			and GuildCatalog.BossPoints(1e12) == G.BossMaxPointsPerEntry
 			and GuildCatalog.BossPoints(-5) == 0
 	)
-	check("título da loja existe no TitleCatalog", TitleCatalog.ById["title_titan_challenger"] ~= nil)
+	check("título da loja existe no TitleCatalog", TitleCatalog.ById["title_guild_veteran"] ~= nil)
 	check("3 missões semanais", #GuildCatalog.Missions == 3)
 end
 

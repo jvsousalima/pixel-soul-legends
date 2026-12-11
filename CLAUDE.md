@@ -126,7 +126,7 @@ Para impedir que Trading + Auction House + farm colapsem a economia em poucos di
      - Painel de controle exclusivo para o dono: lista de amigos presentes, indicador de bônus de amigos (funciona normalmente até +20%), toggle de modo treino/DPS dummy na arena, e convite rápido de lobby para Raids privadas sem filas de desconhecidos.
    - **Proteção Anti-Abuso em VIP Servers (CRÍTICO):**
      - **Zero exploit de "reset de servidor":** Todos os timers de respawn/entrada (Raids, Secret Boss, Guild Boss, Duelos, Cooldown de World Boss) são vinculados ao **`ProfileData` do jogador** ou ao **relógio global (`os.time()` / `MemoryStoreService`)**, nunca à memória local do servidor. Fechar e reabrir um servidor privado nunca reseta recompensas ou cooldowns.
-     - **World Boss Global Sincronizado:** Servidores privados participam do mesmo ciclo global de World Boss via `MessagingService` / `MemoryStoreService` (dano agregado globalmente com limites anti-exploit por tick), mantendo o jogador conectado à comunidade mesmo jogando com amigos.
+     - **World Boss Global Sincronizado:** Servidores privados participam do mesmo ciclo global de World Boss via `MemoryStoreService` + `os.time()` (sem `MessagingService`; dano agregado globalmente com limites anti-exploit por tick), mantendo o jogador conectado à comunidade mesmo jogando com amigos.
      - **Regras Econômicas Idênticas:** Auction House, Trading, Trust Score e taxas funcionam com exatamente as mesmas validações dos servidores públicos.
 
 3. **Ciclos Diários & Colecionismo (`QuestService.luau` + `IndexService.luau`):**

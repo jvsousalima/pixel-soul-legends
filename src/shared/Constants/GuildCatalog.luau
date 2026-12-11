@@ -188,10 +188,10 @@ local shopList: { ShopItemDef } = {
 	},
 	{
 		Id = "title_guild_prestige",
-		Name = "Título: Desafiante de Titãs",
+		Name = "Título: Veterano da Guilda",
 		Description = "Título cosmético exclusivo (compra única).",
 		Cost = 1500,
-		CosmeticTitleId = "title_titan_challenger",
+		CosmeticTitleId = "title_guild_veteran",
 	},
 }
 

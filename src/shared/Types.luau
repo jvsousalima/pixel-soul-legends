@@ -58,7 +58,7 @@ export type TargetRule =
 
 export type SkillKind = "Basic" | "Ultimate" | "Passive"
 
-export type ModeKind = "Story" | "Raid" | "WorldBoss" | "Infinite" | "BossRush" | "ElementalRush" | "PvP"
+export type ModeKind = "Story" | "Raid" | "WorldBoss" | "Infinite" | "BossRush" | "ElementalRush" | "PvP" | "GuildBoss"
 
 export type RaidDifficulty = "Normal" | "Hard" | "Nightmare" | "Abyss"
 

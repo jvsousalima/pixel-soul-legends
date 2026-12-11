@@ -42,7 +42,7 @@ local T = GameConstants.Trade
 local LOCK_RETRY_ATTEMPTS = 12
 local LOCK_RETRY_SECONDS = 0.25
 -- Teto diário de MarketShards ENVIADAS por troca direta, por jogador (anti-RMT/funneling). [Mover p/ GameConstants.Trade]
-local TRADE_DAILY_SHARDS_CAP = 50000
+local TRADE_DAILY_SHARDS_CAP = GameConstants.Trade.DailyShardsCap
 local SHARDS_MAX = GameConstants.Currency.Rules["MarketShards" :: Types.CurrencyId].MaxBalance
 
 type Side = {

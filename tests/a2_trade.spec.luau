@@ -636,8 +636,8 @@ do
 	local tradeId = open(server, a, b)
 	offer(server, a, tradeId, { { Kind = "Hero", Uid = heroUid } }, 0)
 	profileOf(server, a).Inventory.Heroes[heroUid].Level = 99 -- mudou entre ofertar e confirmar
-	local failed = confirm(server, b, tradeId, true)
-	check("confirmar com item alterado: recusado", not failed.Ok and failed.Error == "InvalidState")
+	local rejected = confirm(server, b, tradeId, true)
+	check("confirmar com item alterado: recusado", not rejected.Ok and rejected.Error == "InvalidState")
 	check("confirmações zeradas após a mudança", server.Services.TradeService.GetTradeOf(a).Mine.Confirmed == false)
 	confirm(server, a, tradeId, true)
 	confirm(server, b, tradeId, true)

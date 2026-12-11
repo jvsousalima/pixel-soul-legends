@@ -184,14 +184,6 @@ local function shards(server: Server, player: any): number
 	return profileOf(server, player).Currencies.MarketShards
 end
 
-local function countOf(map: any): number
-	local count = 0
-	for _ in map do
-		count += 1
-	end
-	return count
-end
-
 local function mailsOf(env: Env, userId: number): { any }
 	return env.Mails[userId] or {}
 end
@@ -209,7 +201,7 @@ end
 -- 1) Listar: taxa queimada, escrow, TxId duplicado, preview, overview
 -- =====================================================================
 do
-	local server, env = boot()
+	local server = boot()
 	local W = server.World
 	local seller = addPlayer(server, 9901)
 	local heroUid = giveHero(server, seller, HERO)

@@ -1773,6 +1773,19 @@ local function finishRun(run: BossRun, summary: CombatEngine.BattleSummary?)
 		CombatEngine.FinalizeBattle(run.BattleId, {}, 0)
 	end
 	flushBossDamage(run)
+	if player.Parent ~= nil then
+		local result: ServiceTypes.BattleResult = {
+			StageId = `guild_boss:{run.BattleId}`,
+			Mode = "GuildBoss",
+			Victory = summary ~= nil and summary.Victory == true,
+			Stars = 0,
+			FirstClear = false,
+			UltimatesUsed = if summary ~= nil then summary.UltimatesUsed else 0,
+			InterruptsLanded = if summary ~= nil then summary.InterruptsLanded else 0,
+			DurationTicks = if summary ~= nil then summary.DurationTicks else 0,
+		}
+		GameEvents.BattleEnded:Fire(player, result)
+	end
 end
 
 local function handleAttackBoss(

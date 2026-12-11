@@ -88,6 +88,12 @@ local definitions: { TitleDef } = {
 		Description = "Participou de um World Boss.",
 	},
 	{
+		Id = "title_guild_veteran",
+		Name = "Veterano da Guilda",
+		ColorHex = "#2E9E8F",
+		Description = "Título exclusivo da Loja da Guilda.",
+	},
+	{
 		Id = "title_duelist_gold",
 		Name = "Duelista Dourado",
 		ColorHex = "#F2A51A",

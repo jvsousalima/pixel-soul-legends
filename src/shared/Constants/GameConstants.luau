@@ -508,6 +508,11 @@ GameConstants.Auction = {
 		Secret = 12000,
 		Divine = 40000,
 	},
+	MinHistory = 8, -- vendas distintas mínimas para a mediana valer (anti wash-trading)
+	TrimFraction = 0.1, -- fração descartada em cada ponta antes da mediana
+	PendingTimeoutSeconds = 120,
+	MaxBackoffSeconds = 3600,
+	ReserveTimeoutSeconds = 60,
 	MinPrice = 1,
 	MaxPrice = 100000000,
 	PageSize = 20,
@@ -516,6 +521,7 @@ GameConstants.Auction = {
 }
 
 GameConstants.Trade = {
+	DailyShardsCap = 50000, -- MarketShards máximos enviados por jogador por dia via troca direta
 	RequestExpirySeconds = 60,
 	CountdownSeconds = 5,
 	MaxItemsPerSide = 8,
