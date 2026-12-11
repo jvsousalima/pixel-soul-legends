@@ -26,6 +26,19 @@ type StatusEffectId = Types.StatusEffectId
 
 export type CombatantKind = "Hero" | "Pet" | "Enemy"
 
+-- Efeito de Gear com o valor final (Reforge e tetos aplicados). Um por Kind.
+export type GearEffectResolved = {
+	Kind: Types.GearEffectKind,
+	Value: number,
+}
+
+-- Gear equipado como o CombatMath enxerga (sem depender do inventário).
+export type EquippedGear = {
+	Def: Types.GearDef,
+	ReforgeLevel: number,
+	Rolls: { Types.GearStatRoll },
+}
+
 -- Combatente já montado (stats finais) entregue ao CombatEngine.
 export type CombatantSetup = {
 	Slot: number,
@@ -43,6 +56,9 @@ export type CombatantSetup = {
 	Ultimate: SkillDef?,
 	Passive: SkillDef?,
 	Telegraph: SkillDef?,
+	-- [ETAPA 2] Passivas de combate dos Gears equipados (já resolvidas por CombatMath.EquipmentEffects).
+	-- nil/vazio = sem efeitos: a simulação fica idêntica à de uma equipe sem Gear.
+	GearEffects: { GearEffectResolved }?,
 }
 
 export type TeamUpHeroRef = {
@@ -93,7 +109,29 @@ CombatMath.Tuning = {
 	BossControlDurationFactor = 0.5,
 	-- Time de referência para RecommendedPower: 4 heróis Raros (DPS, DPS, Tank, Support).
 	ReferenceRarity = "Rare" :: Rarity,
+	-- [ETAPA 2] Tetos do valor TOTAL de cada passiva de Gear (soma de vários itens + Reforge).
+	-- Revive: fração do HP máx. ao reviver; BurnAoe: fração do ATK por pulso; StartShield: fração do HP máx.;
+	-- Lifesteal: fração do dano; CritSurge: pontos de CritChance; SpeedAura: fração de Speed da equipe.
+	GearEffectCaps = {
+		Revive = 0.8,
+		BurnAoe = 0.5,
+		StartShield = 0.6,
+		Lifesteal = 0.3,
+		CritSurge = 0.25,
+		SpeedAura = 0.25,
+	} :: { [string]: number }, -- chave string: o luau-lsp 1.70 não indexa mapas com chave de união de literais
 }
+
+-- Ordem fixa de resolução/execução das passivas de Gear (determinismo).
+local GEAR_EFFECT_ORDER: { Types.GearEffectKind } = {
+	"Revive",
+	"BurnAoe",
+	"StartShield",
+	"Lifesteal",
+	"CritSurge",
+	"SpeedAura",
+}
+CombatMath.GearEffectOrder = table.freeze(GEAR_EFFECT_ORDER)
 
 local RoleBase: { [Role]: StatBlock } = {
 	Tank = { Attack = 12, Defense = 18, MaxHp = 140, Speed = 90, CritChance = 0.05, CritDamage = 0.5 },
@@ -400,6 +438,108 @@ function CombatMath.ApplyModifiers(stats: StatBlock, modifiers: { StatModifier }
 		CritChance = clamp(stats.CritChance + critChance, 0, GameConstants.Combat.CritChanceCap),
 		CritDamage = stats.CritDamage + critDamage,
 	}
+end
+
+-- =====================================================================
+-- Gear e Crest [ETAPA 2]
+-- =====================================================================
+
+-- Nível de Reforge saneado (0..max).
+function CombatMath.ClampReforge(level: number, maxReforge: number): number
+	if level ~= level then
+		return 0
+	end
+	return clamp(math.floor(level), 0, maxReforge)
+end
+
+-- Modificadores de UM Gear: BaseModifiers * (1 + ReforgePerLevel * nível) + rolls da instância.
+function CombatMath.GearModifiers(
+	def: Types.GearDef,
+	reforgeLevel: number,
+	rolls: { Types.GearStatRoll }
+): { StatModifier }
+	local level = CombatMath.ClampReforge(reforgeLevel, def.MaxReforge)
+	local factor = 1 + GameConstants.GearSystem.ReforgePerLevel * level
+	local result: { StatModifier } = {}
+	for _, modifier in def.BaseModifiers do
+		table.insert(result, { Stat = modifier.Stat, Percent = modifier.Percent * factor })
+	end
+	for _, roll in rolls do
+		table.insert(result, { Stat = roll.Stat, Percent = roll.Percent })
+	end
+	return result
+end
+
+-- Valor de uma passiva de Gear no nível de Reforge (sem teto de soma; o teto vem em EquipmentEffects).
+function CombatMath.GearEffectValue(effect: Types.GearEffect, reforgeLevel: number, maxReforge: number): number
+	local level = CombatMath.ClampReforge(reforgeLevel, maxReforge)
+	return effect.Value * (1 + effect.ScalePerReforge * level)
+end
+
+-- Modificadores das passivas roladas de um Crest. `passiveStat` mapeia PassiveId -> StatId.
+function CombatMath.CrestModifiers(
+	rolls: { Types.CrestRoll },
+	passiveStat: { [string]: Types.StatId }
+): { StatModifier }
+	local result: { StatModifier } = {}
+	for _, roll in rolls do
+		local stat: Types.StatId? = passiveStat[roll.PassiveId]
+		if stat ~= nil then
+			local modifier: StatModifier = { Stat = stat, Percent = roll.Percent }
+			table.insert(result, modifier)
+		end
+	end
+	return result
+end
+
+-- Todos os modificadores de equipamento de um herói (Gears + Crest), em ordem estável.
+function CombatMath.EquipmentModifiers(
+	gears: { EquippedGear },
+	crestRolls: { Types.CrestRoll }?,
+	passiveStat: { [string]: Types.StatId }
+): { StatModifier }
+	local result: { StatModifier } = {}
+	for _, gear in gears do
+		for _, modifier in CombatMath.GearModifiers(gear.Def, gear.ReforgeLevel, gear.Rolls) do
+			table.insert(result, modifier)
+		end
+	end
+	if crestRolls ~= nil then
+		for _, modifier in CombatMath.CrestModifiers(crestRolls, passiveStat) do
+			table.insert(result, modifier)
+		end
+	end
+	return result
+end
+
+-- Passivas de combate dos Gears de um herói: UMA entrada por Kind, em GearEffectOrder.
+-- Revive usa o maior valor (só dispara 1x por batalha); os demais somam, limitados por Tuning.GearEffectCaps.
+function CombatMath.EquipmentEffects(gears: { EquippedGear }): { GearEffectResolved }
+	local totals: { [Types.GearEffectKind]: number } = {}
+	for _, gear in gears do
+		local effect = gear.Def.Effect
+		if effect ~= nil then
+			local value = CombatMath.GearEffectValue(effect, gear.ReforgeLevel, gear.Def.MaxReforge)
+			local current = totals[effect.Kind]
+			if effect.Kind == "Revive" then
+				totals[effect.Kind] = math.max(current or 0, value)
+			else
+				totals[effect.Kind] = (current or 0) + value
+			end
+		end
+	end
+	local result: { GearEffectResolved } = {}
+	for _, kind: Types.GearEffectKind in GEAR_EFFECT_ORDER do
+		local total = totals[kind]
+		if total ~= nil and total > 0 then
+			local resolved: GearEffectResolved = {
+				Kind = kind,
+				Value = math.min(total, CombatMath.Tuning.GearEffectCaps[kind]),
+			}
+			table.insert(result, resolved)
+		end
+	end
+	return result
 end
 
 -- Atributos de um inimigo no nível dado (EnemyDef só traz o nível 1).

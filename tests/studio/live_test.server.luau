@@ -15,6 +15,9 @@ local AntiAbuseService = require("@game/ServerScriptService/Server/Core/AntiAbus
 local PlayerLockService = require("@game/ServerScriptService/Server/Core/PlayerLockService")
 local PrivateServerService = require("@game/ServerScriptService/Server/Core/PrivateServerService")
 local CombatEngine = require("@game/ServerScriptService/Server/Systems/CombatEngine")
+local ProgressionService = require("@game/ServerScriptService/Server/Systems/ProgressionService")
+local GearCatalog = require("@game/ReplicatedStorage/Shared/Constants/GearCatalog")
+local CrestCatalog = require("@game/ReplicatedStorage/Shared/Constants/CrestCatalog")
 
 assert(RunService:IsStudio(), "harness de teste fora do Studio")
 
@@ -22,6 +25,26 @@ local remote = Instance.new("RemoteFunction")
 remote.Name = "PSLLiveTest"
 
 local actions: { [string]: (player: Player, argument: any) -> any } = {
+	-- Concede um kit de Gear/Crest e moedas para testar a aba GEAR & CRESTS no Studio.
+	GrantGearKit = function(player)
+		local granted = 0
+		for _, def in GearCatalog.List() do
+			if ProgressionService.GrantGear(player, def.Id, "Test") ~= nil then
+				granted += 1
+			end
+		end
+		for _, def in CrestCatalog.List() do
+			if ProgressionService.GrantCrest(player, def.Id, "Test") ~= nil then
+				granted += 1
+			end
+		end
+		local profile = DataService.GetProfile(player)
+		if profile ~= nil then
+			profile.Currencies.Gold += 200000
+			profile.Currencies.MarketShards += 500
+		end
+		return granted
+	end,
 	-- Teste com 2 clientes (Test > Clients and Servers): estado de isolamento visto pelo servidor.
 	TwoPlayerProbe = function(player)
 		local profile = DataService.GetProfile(player)

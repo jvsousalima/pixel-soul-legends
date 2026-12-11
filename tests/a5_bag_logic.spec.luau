@@ -263,7 +263,6 @@ for _, item in BagLogic.Items do
 	check(`item {item.Id}: tem onde obter`, #item.Where > 0, true)
 	check(`item {item.Id}: tem ícone`, item.IconKey ~= "", true)
 end
-check("gear: texto Etapa 2", BagLogic.GearSoonText, "Em breve - Etapa 2")
 
 print(`a5_bag_logic: {passed} ok, {failed} falhas`)
 if failed > 0 then

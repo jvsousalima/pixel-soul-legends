@@ -112,8 +112,6 @@ local SORT_LABELS: { [string]: string } = {
 
 BagLogic.TabOrder = { "All", "Hero", "Pet", "Items", "Gear" } :: { TabId }
 
-BagLogic.GearSoonText = "Em breve - Etapa 2"
-
 -- Moedas e itens mostrados na aba MOEDAS & ITENS (a descrição e o "onde obter" são texto de apresentação).
 BagLogic.Items = {
 	{

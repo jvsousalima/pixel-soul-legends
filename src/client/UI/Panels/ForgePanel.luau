@@ -4,7 +4,7 @@
 
 	Topo: abas TUDO / HERÓIS / PETS / MOEDAS & ITENS / GEAR & CRESTS com contadores. Duas colunas (~60% / ~40%):
 	  Esquerda: busca por nome + pills de filtro/ordenação + grade de tiles quadrados (UnitBrowser), ou os
-	            tiles de moedas/itens, ou o estado "Em breve" do Gear.
+	            tiles de moedas/itens, ou a aba de Gear e Crests (GearTab).
 	  Direita:  inspetor visual (UnitInspector) com atributos, evolução em barras de progresso e botões grandes:
 	            UPAR (+1), UPAR (+MAX), DESPERTAR, EQUIPAR/REMOVER, TRAVAR e VENDER.
 
@@ -28,6 +28,7 @@ local UnitBrowser = require("../UnitBrowser")
 local UnitGrid = require("../UnitGrid")
 local UnitTile = require("../UnitTile")
 local UnitInspector = require("../UnitInspector")
+local GearTab = require("../GearTab")
 local UnitActions = require("../UnitActions")
 local BagLogic = require("../BagLogic")
 local Format = require("../Format")
@@ -240,14 +241,14 @@ local function mount(content: GuiObject, trove: Trove.Trove)
 		end,
 	})
 
-	-- Esquerda (Gear e Crests: Etapa 2).
+	-- Esquerda (Gear e Crests): barra de filtros + grade; o inspetor da direita é o mesmo da BAG.
 	local gearHost: Frame = New("Frame", {
 		Name = "Gear",
 		BackgroundTransparency = 1,
 		Size = UDim2.fromScale(1, 1),
 		Visible = false,
 	}, left)
-	PixelComponents.EmptyState(gearHost, BagLogic.GearSoonText, "Forge").Position = UDim2.fromScale(0, 0.25)
+	local gearTab = GearTab.new(gearHost, currentInspector, trove)
 
 	-- ------------------------------------------------------------------
 	-- Rodapé do inspetor
@@ -663,8 +664,7 @@ local function mount(content: GuiObject, trove: Trove.Trove)
 			end
 			drawItem()
 		else
-			currentInspector:ClearFooter()
-			currentInspector:ShowEmpty("Equipamentos e Crests chegam na Etapa 2.")
+			gearTab:Redraw()
 		end
 	end
 

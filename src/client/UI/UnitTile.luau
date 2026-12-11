@@ -26,6 +26,7 @@ export type TileOptions = {
 	RarityRank: number,
 	Accent: Color3?, -- sobrescreve a cor da borda (itens)
 	Level: number?,
+	LevelText: string?, -- sobrescreve o selo "Lv.X" (ex.: "+3" no Reforge)
 	Copies: number?, -- cópias EXTRAS da mesma unidade; o selo mostra o total (xN)
 	Locked: boolean?,
 	Equipped: boolean?,
@@ -122,8 +123,12 @@ function UnitTile.new(parent: Instance?, options: TileOptions): TileHandle
 	end
 
 	local level = options.Level
-	if level ~= nil then
-		local pill = badge(art, "Level", `Lv.{level}`, Color.BrassHi)
+	local levelText = options.LevelText
+	if levelText == nil and level ~= nil then
+		levelText = `Lv.{level}`
+	end
+	if levelText ~= nil then
+		local pill = badge(art, "Level", levelText, Color.BrassHi)
 		pill.Position = UDim2.fromOffset(3, 3)
 	end
 	local copies = options.Copies or 0

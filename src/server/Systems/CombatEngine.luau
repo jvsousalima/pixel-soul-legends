@@ -23,6 +23,11 @@
 	  Telegraph, cancela o ataque, atordoa o chefe e dá +InterruptDamageBonus de dano naquela Ultimate.
 	- Efeitos benéficos (AttackUp, DefenseUp, SpeedUp, Regen, Shield) numa habilidade de alvo HOSTIL recaem
 	  sobre a equipe de quem usou (ex.: "Adaptive Eight-Edge": dano nos inimigos e reforço nos aliados).
+	- Passivas de Gear (ETAPA 2, CombatantSetup.GearEffects; sem Gear nada muda e o RNG não é consumido a mais):
+	  Revive (1x por batalha, volta com Value x HP máx., evento Heal), BurnAoe (a cada StatusIntervalTicks passos,
+	  Value x ATK em todos os inimigos vivos, evento StatusTick/Burn), StartShield (Shield de Value x HP máx. no
+	  início), Lifesteal (cura Value x dano causado, evento Heal), CritSurge (+Value de CritChance) e SpeedAura
+	  (+Value de Speed para todos os heróis enquanto o portador vive).
 	- Ultimate Combinada (Duo, Fase 3.5): ver DuoCatalog. Se o slot pedido tem uma dupla pronta, o SERVIDOR
 	  solta a combinada (um único evento DuoUltimate): consome a energia dos dois, cada parceiro golpeia
 	  com o próprio ATK, os efeitos extras entram uma vez (pelo acionador) e só a combinada MANUAL com
@@ -103,6 +108,14 @@ type Unit = {
 	ChargeLeft: number, -- ticks REAIS do loop central (não passos de simulação) até o Telegraph disparar
 	EnergyDirty: boolean,
 	Statuses: { [StatusEffectId]: Status },
+	-- Passivas de Gear resolvidas (0 = sem a passiva).
+	ReviveValue: number,
+	ReviveUsed: boolean,
+	BurnValue: number,
+	ShieldValue: number,
+	LifestealValue: number,
+	CritBonus: number,
+	SpeedAuraValue: number,
 }
 
 -- Pedido manual enfileirado. PartnerSlot ~= nil: a dupla estava pronta e o parceiro fica reservado.
@@ -134,6 +147,9 @@ type Battle = {
 	Events: { CombatEvent },
 	EventsSent: number,
 	ManualQueue: { ManualRequest },
+	-- Algum herói tem BurnAoe / SpeedAura (evita varrer a equipe à toa em batalhas sem Gear).
+	HasGearBurn: boolean,
+	HasSpeedAura: boolean,
 	UltimatesUsed: number,
 	InterruptsLanded: number,
 	HeroDeaths: number,
@@ -268,7 +284,32 @@ local function newUnit(setup: CombatantSetup, slot: number, isAlly: boolean, tar
 		ChargeLeft = 0,
 		EnergyDirty = false,
 		Statuses = {},
+		ReviveValue = 0,
+		ReviveUsed = false,
+		BurnValue = 0,
+		ShieldValue = 0,
+		LifestealValue = 0,
+		CritBonus = 0,
+		SpeedAuraValue = 0,
 	}
+	local gearEffects = setup.GearEffects
+	if gearEffects ~= nil and setup.Kind == "Hero" then
+		for _, effect in gearEffects do
+			if effect.Kind == "Revive" then
+				unit.ReviveValue = effect.Value
+			elseif effect.Kind == "BurnAoe" then
+				unit.BurnValue = effect.Value
+			elseif effect.Kind == "StartShield" then
+				unit.ShieldValue = effect.Value
+			elseif effect.Kind == "Lifesteal" then
+				unit.LifestealValue = effect.Value
+			elseif effect.Kind == "CritSurge" then
+				unit.CritBonus = effect.Value
+			else
+				unit.SpeedAuraValue = effect.Value
+			end
+		end
+	end
 	local telegraph = setup.Telegraph
 	if telegraph ~= nil then
 		unit.Cooldown = telegraph.CooldownTicks // 2
@@ -418,14 +459,23 @@ local function inflict(battle: Battle, target: Unit, amount: number): number
 end
 
 local function settleDeath(battle: Battle, target: Unit)
-	if target.Hp <= 0 then
-		killUnit(battle, target)
+	if target.Hp > 0 then
+		return
 	end
+	-- Gear Revive: uma vez por batalha o herói volta com Value x HP máx. (o evento Heal repõe a barra no cliente).
+	if target.ReviveValue > 0 and not target.ReviveUsed and target.Alive then
+		target.ReviveUsed = true
+		local restored = math.min(target.MaxHp, math.max(1, math.ceil(target.MaxHp * target.ReviveValue)))
+		target.Hp = restored
+		emit(battle, { Kind = "Heal", Source = target.Slot, Target = target.Slot, Amount = math.floor(restored) })
+		return
+	end
+	killUnit(battle, target)
 end
 
 local function dealDamage(battle: Battle, source: Unit, target: Unit, power: number, bonus: number)
 	local effectiveness = CombatMath.ElementMultiplier(source.Setup.Element, target.Setup.Element)
-	local isCrit = CombatMath.RollCrit(battle.Rng, source.Setup.Stats.CritChance)
+	local isCrit = CombatMath.RollCrit(battle.Rng, source.Setup.Stats.CritChance + source.CritBonus)
 	local damage = CombatMath.ComputeDamage(
 		effectiveAttack(source),
 		power,
@@ -444,6 +494,14 @@ local function dealDamage(battle: Battle, source: Unit, target: Unit, power: num
 		IsCrit = isCrit,
 		Effectiveness = effectiveness,
 	})
+	-- Gear Lifesteal: o portador recupera parte do dano que de fato atingiu o HP.
+	if source.LifestealValue > 0 and source.Alive and dealt > 0 then
+		local healed = math.min(math.floor(dealt * source.LifestealValue), math.floor(source.MaxHp - source.Hp))
+		if healed > 0 then
+			source.Hp += healed
+			emit(battle, { Kind = "Heal", Source = source.Slot, Target = source.Slot, Amount = healed })
+		end
+	end
 	settleDeath(battle, target)
 	if target.Alive then
 		gainEnergy(target, COMBAT.EnergyOnHitTaken)
@@ -863,6 +921,50 @@ local function tickStatuses(battle: Battle, units: { Unit })
 	end
 end
 
+-- Gear BurnAoe: pulso em todos os inimigos vivos a cada StatusIntervalTicks passos (sem RNG).
+local function tickGearBurn(battle: Battle)
+	if not battle.HasGearBurn or battle.Tick % CombatMath.Tuning.StatusIntervalTicks ~= 0 then
+		return
+	end
+	-- Teto de EQUIPE: soma dos portadores vivos num único pulso; acima do teto BurnAoe o total é reduzido
+	-- proporcionalmente (Value total <= GearEffectCaps.BurnAoe).
+	local totalValue = 0
+	local totalDamage = 0
+	for _, hero in battle.Heroes do
+		if hero.Alive and hero.BurnValue > 0 then
+			totalValue += hero.BurnValue
+			totalDamage += hero.BurnValue * effectiveAttack(hero)
+		end
+	end
+	if totalValue <= 0 then
+		return
+	end
+	local cap = CombatMath.Tuning.GearEffectCaps.BurnAoe
+	if totalValue > cap then
+		totalDamage *= cap / totalValue
+	end
+	local amount = math.max(1, math.floor(totalDamage))
+	for _, enemy in livingOf(battle.Enemies) do
+		local dealt = inflict(battle, enemy, amount)
+		emit(battle, { Kind = "StatusTick", Target = enemy.Slot, Effect = "Burn", Amount = dealt })
+		settleDeath(battle, enemy)
+	end
+end
+
+-- Gear SpeedAura: multiplicador de Speed dos heróis (1 sem aura). A aura vale enquanto o portador vive.
+local function speedAuraMultiplier(battle: Battle, unit: Unit): number
+	if not battle.HasSpeedAura or not unit.IsAlly or unit.Setup.Kind ~= "Hero" then
+		return 1
+	end
+	local bonus = 0
+	for _, hero in battle.Heroes do
+		if hero.Alive then
+			bonus += hero.SpeedAuraValue
+		end
+	end
+	return 1 + math.min(bonus, CombatMath.Tuning.GearEffectCaps.SpeedAura)
+end
+
 local function actUnit(battle: Battle, unit: Unit)
 	local setup = unit.Setup
 	local ultimate = setup.Ultimate
@@ -961,6 +1063,36 @@ local function applyPassives(battle: Battle)
 	end
 end
 
+-- Gear StartShield: Shield de Value x HP máx. no início da batalha (dura a batalha toda ou até quebrar).
+local function applyGearStartEffects(battle: Battle)
+	for _, hero in battle.Heroes do
+		if hero.ShieldValue > 0 then
+			local pool = math.floor(hero.MaxHp * hero.ShieldValue)
+			if pool > 0 then
+				local existing = hero.Statuses[SHIELD]
+				if existing ~= nil then
+					existing.Pool += pool
+				else
+					hero.Statuses[SHIELD] = {
+						Effect = SHIELD,
+						TicksLeft = COMBAT.MaxTicksPerBattle,
+						Magnitude = 0,
+						SourceAttack = hero.Setup.Stats.Attack,
+						Pool = pool,
+						Elapsed = 0,
+					}
+				end
+				emit(battle, {
+					Kind = "StatusApplied",
+					Target = hero.Slot,
+					Effect = SHIELD,
+					DurationTicks = COMBAT.MaxTicksPerBattle,
+				})
+			end
+		end
+	end
+end
+
 local function runStepPhases(battle: Battle)
 	if battle.WaveTransition > 0 then
 		battle.WaveTransition -= 1
@@ -987,6 +1119,7 @@ local function runStepPhases(battle: Battle)
 
 	tickStatuses(battle, battle.Heroes)
 	tickStatuses(battle, battle.Enemies)
+	tickGearBurn(battle)
 	if checkEnd(battle) then
 		return
 	end
@@ -1042,7 +1175,8 @@ local function runStepPhases(battle: Battle)
 	end
 	for _, unit in order do
 		if unit.Alive and unit.ChargeLeft == 0 and canAct(unit) then
-			unit.Meter = math.min(2, unit.Meter + effectiveSpeed(unit) / 100 * tickSeconds)
+			unit.Meter =
+				math.min(2, unit.Meter + effectiveSpeed(unit) * speedAuraMultiplier(battle, unit) / 100 * tickSeconds)
 			if unit.Meter >= 1 then
 				unit.Meter -= 1
 				actUnit(battle, unit)
@@ -1334,6 +1468,8 @@ function CombatEngine.CreateBattle(player: Player, params: BattleParams): (strin
 		Events = {},
 		EventsSent = 0,
 		ManualQueue = {},
+		HasGearBurn = false,
+		HasSpeedAura = false,
 		UltimatesUsed = 0,
 		InterruptsLanded = 0,
 		HeroDeaths = 0,
@@ -1362,8 +1498,18 @@ function CombatEngine.CreateBattle(player: Player, params: BattleParams): (strin
 		return nil, "InvalidPayload"
 	end
 
+	for _, hero in battle.Heroes do
+		if hero.BurnValue > 0 then
+			battle.HasGearBurn = true
+		end
+		if hero.SpeedAuraValue > 0 then
+			battle.HasSpeedAura = true
+		end
+	end
+
 	spawnWave(battle, 1)
 	applyPassives(battle)
+	applyGearStartEffects(battle)
 	battle.StartPacket = buildStartPacket(battle)
 
 	battles[id] = battle

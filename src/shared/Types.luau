@@ -62,7 +62,10 @@ export type ModeKind = "Story" | "Raid" | "WorldBoss" | "Infinite" | "BossRush" 
 
 export type RaidDifficulty = "Normal" | "Hard" | "Nightmare" | "Abyss"
 
-export type GearSlot = "Weapon" | "Armor" | "Accessory"
+export type GearSlot = "Weapon" | "Armor" | "Accessory" | "Relic"
+
+-- [ETAPA 2] Passivas de Gear executadas pelo CombatEngine (valores em GearDef.Effect.Value).
+export type GearEffectKind = "Revive" | "BurnAoe" | "StartShield" | "Lifesteal" | "CritSurge" | "SpeedAura"
 
 export type BannerKind = "Standard" | "Limited" | "Pet"
 
@@ -239,6 +242,15 @@ export type GearStatRoll = {
 	Percent: number,
 }
 
+-- Value: Revive=fração de HP ao reviver (1x/batalha); BurnAoe=fração do ATK por tick de burn;
+-- StartShield=fração do HP máx; Lifesteal=fração do dano; CritSurge=bônus de CritRate;
+-- SpeedAura=bônus fracionário de Speed. Scale: ganho por nível de Reforge (fração do Value).
+export type GearEffect = {
+	Kind: GearEffectKind,
+	Value: number,
+	ScalePerReforge: number,
+}
+
 export type GearDef = {
 	Id: string,
 	Name: string,
@@ -247,6 +259,7 @@ export type GearDef = {
 	Rarity: Rarity,
 	BaseModifiers: { StatModifier },
 	Passive: SkillDef?,
+	Effect: GearEffect?, -- [ETAPA 2] passiva de combate real
 	MaxReforge: number,
 	SpriteKey: string,
 }

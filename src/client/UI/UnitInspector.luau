@@ -19,9 +19,13 @@ local GameConstants = require("@game/ReplicatedStorage/Shared/Constants/GameCons
 local Trove = require("@game/ReplicatedStorage/Shared/Modules/Trove")
 local ClientTypes = require("../ClientTypes")
 local SpriteRenderer = require("../Controllers/SpriteRenderer")
+local StateController = require("../Controllers/StateController")
 local PixelComponents = require("./PixelComponents")
 local BagLogic = require("./BagLogic")
 local Format = require("./Format")
+local GearData = require("./GearData")
+local GearLogic = require("./GearLogic")
+local ItemPicker = require("./ItemPicker")
 local Lookup = require("./Lookup")
 local TeamMath = require("./TeamMath")
 local Theme = require("./Theme")
@@ -49,6 +53,21 @@ export type Model = {
 	Shiny: boolean,
 	Base: FormView,
 	AwakenedForm: FormView?, -- nil = o herói não tem Awakening
+	Slots: { GearData.SlotView }?, -- só heróis: 4 de Gear + 1 de Crest (toque abre o seletor)
+}
+
+-- Gear ou Crest escolhido (ShowGear): cabeçalho, atributos atual -> próximo e passiva.
+export type ItemModel = {
+	Uid: string,
+	Name: string,
+	Rarity: string,
+	RarityRank: number,
+	IconKey: string,
+	Tags: { string },
+	Description: string,
+	Rows: { GearLogic.StatRow },
+	PassiveText: string?,
+	PassiveNextText: string?,
 }
 
 export type Handle = {
@@ -59,6 +78,7 @@ export type Handle = {
 	Extra: Frame,
 	Show: (self: Handle, model: Model) -> (),
 	ShowItem: (self: Handle, info: BagLogic.ItemInfo, amountText: string) -> (),
+	ShowGear: (self: Handle, model: ItemModel) -> (),
 	ShowEmpty: (self: Handle, text: string) -> (),
 	-- true quando o toggle está em AWAKENED.
 	AwakenedView: (self: Handle) -> boolean,
@@ -76,6 +96,7 @@ local STAGE_SIZE = 112
 local STAT_HEIGHT = 38
 local STAT_GAP = 6
 local MAX_STARS = 5
+local SLOT_HEIGHT = 84
 
 local UnitInspector = {}
 
@@ -148,6 +169,7 @@ function UnitInspector.HeroModel(instance: Types.HeroInstance): Model?
 		Shiny = false,
 		Base = base,
 		AwakenedForm = awakenedForm,
+		Slots = GearData.HeroSlotViews(StateController.GetProfile(), instance),
 	}
 end
 
@@ -518,6 +540,104 @@ function UnitInspector.new(parent: Instance, trove: Trove.Trove): Handle
 		cell(count, "NV", `{form.Level}/{model.MaxLevel}`, "")
 	end
 
+	-- 4 slots de Gear + 1 de Crest: ícone por raridade, nome curto; tocar abre o seletor de itens compatíveis.
+	local function buildSlots(model: Model)
+		local slots = model.Slots
+		if slots == nil or #slots == 0 then
+			return
+		end
+		local columns = if Viewport.IsCompact() then 3 else 5
+		local rows = math.ceil(#slots / columns)
+		local cellHeight = math.max(SLOT_HEIGHT, Viewport.MinTouch())
+		local holder: Frame = track(New("Frame", {
+			Name = "Equipment",
+			BackgroundTransparency = 1,
+			Size = UDim2.fromScale(1, 0),
+			AutomaticSize = Enum.AutomaticSize.Y,
+			LayoutOrder = 4,
+		}, scroll))
+		New("UIListLayout", {
+			FillDirection = Enum.FillDirection.Vertical,
+			Padding = UDim.new(0, 4),
+			SortOrder = Enum.SortOrder.LayoutOrder,
+		}, holder)
+		sectionTitle(holder, "EQUIPAMENTO", 1)
+		local grid: Frame = New("Frame", {
+			Name = "Slots",
+			BackgroundTransparency = 1,
+			Size = UDim2.new(1, 0, 0, rows * cellHeight + (rows - 1) * STAT_GAP),
+			LayoutOrder = 2,
+		}, holder)
+		New("UIGridLayout", {
+			CellSize = UDim2.new(1 / columns, -STAT_GAP * (columns - 1) / columns, 0, cellHeight),
+			CellPadding = UDim2.fromOffset(STAT_GAP, STAT_GAP),
+			SortOrder = Enum.SortOrder.LayoutOrder,
+		}, grid)
+		for index, view in slots do
+			local filled = view.Uid ~= nil
+			local accent = if filled then Lookup.RarityColor(view.Rarity) else Color.SurfaceHi
+			local button: TextButton = New("TextButton", {
+				Name = "Slot_" .. view.Slot,
+				BackgroundTransparency = 1,
+				Text = "",
+				AutoButtonColor = false,
+				LayoutOrder = index,
+				SelectionImageObject = Theme.SelectionImage(),
+			}, grid)
+			local frame = PixelComponents.PixelFrame(button, {
+				Style = "Card",
+				Name = "Frame",
+				Accent = accent,
+				Fill = if filled then Color.Surface else Color.Deep,
+				PadX = 0,
+			})
+			local title = GearLogic.SlotShort(view.Slot)
+			if filled and view.Slot ~= "Crest" and view.Level > 0 then
+				title = `{title} +{view.Level}`
+			end
+			local slotLabel = PixelComponents.Label(frame.Content, title, "Muted", {
+				Position = UDim2.fromOffset(2, 2),
+				Size = UDim2.new(1, -4, 0, 16),
+				TextSize = 16,
+				AlignX = Enum.TextXAlignment.Center,
+			})
+			PixelComponents.FitText(slotLabel, 16, 10)
+			local iconHolder: Frame = New("Frame", {
+				Name = "Icon",
+				BackgroundTransparency = 1,
+				AnchorPoint = Vector2.new(0.5, 0),
+				Position = UDim2.new(0.5, 0, 0, 20),
+				Size = UDim2.fromOffset(32, 32),
+			}, frame.Content)
+			SpriteRenderer.CreateIcon(iconHolder, view.IconKey)
+			if not filled then
+				-- Slot vazio: ícone do slot esmaecido.
+				for _, child in iconHolder:GetDescendants() do
+					if child:IsA("Frame") then
+						child.BackgroundTransparency = math.max(child.BackgroundTransparency, 0.7)
+					end
+				end
+			end
+			local nameLabel = PixelComponents.Label(
+				frame.Content,
+				if filled then GearLogic.ShortName(view.Name, 10) else "VAZIO",
+				if filled then "Body" else "Muted",
+				{
+					Position = UDim2.new(0, 2, 1, -24),
+					Size = UDim2.new(1, -4, 0, 20),
+					TextSize = 16,
+					AlignX = Enum.TextXAlignment.Center,
+				}
+			)
+			PixelComponents.FitText(nameLabel, 16, 10)
+			local heroUid = model.Uid
+			button.Activated:Connect(function()
+				PixelComponents.PlaySfx("UiClick")
+				ItemPicker.PickItemForHero(heroUid, view.Slot)
+			end)
+		end
+	end
+
 	local function buildSkills(form: FormView)
 		if #form.Skills == 0 then
 			return
@@ -569,6 +689,7 @@ function UnitInspector.new(parent: Instance, trove: Trove.Trove): Handle
 			track(tabs.Root)
 		end
 		buildStats(model, form)
+		buildSlots(model)
 		extra.Parent = scroll
 		buildSkills(form)
 	end
@@ -683,6 +804,176 @@ function UnitInspector.new(parent: Instance, trove: Trove.Trove): Handle
 					LayoutOrder = index + 1,
 				})
 			end
+		end,
+		ShowGear = function(_self: Handle, model: ItemModel)
+			clearDynamic()
+			refreshMetrics()
+			current = nil
+			local sameItem = shownUid == "gear:" .. model.Uid
+			shownUid = "gear:" .. model.Uid
+			awakenedView = false
+			if not sameItem then
+				resetScroll()
+			end
+			local rarityColor = Lookup.RarityColor(model.Rarity)
+			local frame = PixelComponents.PixelFrame(scroll, {
+				Style = "Panel",
+				Name = "GearHeader",
+				Accent = rarityColor,
+				Fill = Color.Deep,
+				Size = UDim2.new(1, 0, 0, HEADER_HEIGHT),
+				LayoutOrder = 1,
+			})
+			track(frame.Root)
+			local stage: Frame = New("Frame", {
+				Name = "Stage",
+				BackgroundColor3 = Color.Night:Lerp(Lookup.RarityBackground(model.Rarity), 0.4),
+				Position = UDim2.fromOffset(4, 4),
+				Size = UDim2.new(0, STAGE_SIZE, 1, -8),
+				ClipsDescendants = true,
+			}, frame.Content)
+			local iconHolder: Frame = New("Frame", {
+				BackgroundTransparency = 1,
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				Position = UDim2.fromScale(0.5, 0.5),
+				Size = UDim2.fromOffset(STAGE_SIZE - 24, STAGE_SIZE - 24),
+			}, stage)
+			SpriteRenderer.CreateIcon(iconHolder, model.IconKey)
+			local info: Frame = New("Frame", {
+				Name = "Info",
+				BackgroundTransparency = 1,
+				Position = UDim2.fromOffset(STAGE_SIZE + 14, 4),
+				Size = UDim2.new(1, -(STAGE_SIZE + 18), 1, -8),
+				ClipsDescendants = true,
+			}, frame.Content)
+			New("UIListLayout", {
+				FillDirection = Enum.FillDirection.Vertical,
+				Padding = UDim.new(0, 4),
+				SortOrder = Enum.SortOrder.LayoutOrder,
+			}, info)
+			local name = PixelComponents.Label(info, model.Name, "Title", {
+				Size = UDim2.new(1, 0, 0, if Viewport.IsCompact() then 54 else 62),
+				TextSize = TextSize.Body,
+				Color = rarityColor,
+				Wrap = true,
+				LayoutOrder = 1,
+			})
+			PixelComponents.FitText(name, TextSize.Body, 12)
+			local tags: Frame = New("Frame", {
+				Name = "Tags",
+				BackgroundTransparency = 1,
+				Size = UDim2.fromScale(1, 0),
+				AutomaticSize = Enum.AutomaticSize.Y,
+				LayoutOrder = 2,
+			}, info)
+			New("UIListLayout", {
+				FillDirection = Enum.FillDirection.Horizontal,
+				Wraps = true,
+				Padding = UDim.new(0, 4),
+				SortOrder = Enum.SortOrder.LayoutOrder,
+			}, tags)
+			tag(tags, Lookup.RarityName(model.Rarity), rarityColor, 1, nil)
+			for index, text in model.Tags do
+				tag(tags, text, Color.Muted, index + 1, nil)
+			end
+			local meta: Frame = New("Frame", {
+				Name = "Meta",
+				BackgroundTransparency = 1,
+				Size = UDim2.new(1, 0, 0, 20),
+				LayoutOrder = 3,
+			}, info)
+			starRow(meta, model.RarityRank, 16, 1)
+
+			local order = 2
+			if model.Description ~= "" then
+				local description = PixelComponents.Label(scroll, model.Description, "Body", {
+					Wrap = true,
+					TextSize = TextSize.Small,
+					LayoutOrder = order,
+				})
+				track(description)
+			end
+			order = 3
+			if #model.Rows > 0 then
+				local list: Frame = track(New("Frame", {
+					Name = "GearStats",
+					BackgroundTransparency = 1,
+					Size = UDim2.fromScale(1, 0),
+					AutomaticSize = Enum.AutomaticSize.Y,
+					LayoutOrder = order,
+				}, scroll))
+				New("UIListLayout", {
+					FillDirection = Enum.FillDirection.Vertical,
+					Padding = UDim.new(0, STAT_GAP),
+					SortOrder = Enum.SortOrder.LayoutOrder,
+				}, list)
+				for index, row in model.Rows do
+					local pill: Frame = New("Frame", {
+						Name = "GearStat_" .. row.Label,
+						BackgroundColor3 = Color.Night,
+						Size = UDim2.new(1, 0, 0, STAT_HEIGHT),
+						LayoutOrder = index,
+					}, list)
+					New("UIStroke", {
+						Color = Color.SurfaceHi,
+						Thickness = 2,
+						ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
+					}, pill)
+					local label = PixelComponents.Label(pill, row.Label, "Muted", {
+						Position = UDim2.fromOffset(8, 0),
+						Size = UDim2.new(0.3, -8, 1, 0),
+						TextSize = TextSize.Small,
+					})
+					PixelComponents.FitText(label, TextSize.Small, 12)
+					local currentLabel = PixelComponents.Label(pill, row.Current, "Body", {
+						Position = UDim2.fromScale(0.3, 0),
+						Size = UDim2.fromScale(0.3, 1),
+						TextSize = TextSize.Small,
+						AlignX = Enum.TextXAlignment.Right,
+					})
+					PixelComponents.FitText(currentLabel, TextSize.Small, 12)
+					if row.Next ~= "" then
+						local nextLabel = PixelComponents.Label(pill, `> {row.Next}`, "Body", {
+							Position = UDim2.new(0.6, 6, 0, 0),
+							Size = UDim2.new(0.4, -10, 1, 0),
+							TextSize = TextSize.Small,
+							Color = GAIN_GREEN,
+						})
+						PixelComponents.FitText(nextLabel, TextSize.Small, 12)
+					end
+				end
+			end
+			local passiveText = model.PassiveText
+			if passiveText ~= nil then
+				local box: Frame = track(New("Frame", {
+					Name = "Passive",
+					BackgroundTransparency = 1,
+					Size = UDim2.fromScale(1, 0),
+					AutomaticSize = Enum.AutomaticSize.Y,
+					LayoutOrder = 4,
+				}, scroll))
+				New("UIListLayout", {
+					FillDirection = Enum.FillDirection.Vertical,
+					Padding = UDim.new(0, 4),
+					SortOrder = Enum.SortOrder.LayoutOrder,
+				}, box)
+				sectionTitle(box, "PASSIVA", 1)
+				PixelComponents.Label(box, passiveText, "Body", {
+					Wrap = true,
+					TextSize = TextSize.Small,
+					LayoutOrder = 2,
+				})
+				local nextText = model.PassiveNextText
+				if nextText ~= nil then
+					PixelComponents.Label(box, `Próximo Reforge: {nextText}`, "Muted", {
+						Wrap = true,
+						TextSize = TextSize.Small,
+						Color = GAIN_GREEN,
+						LayoutOrder = 3,
+					})
+				end
+			end
+			extra.Parent = scroll
 		end,
 		ShowEmpty = function(_self: Handle, text: string)
 			clearDynamic()

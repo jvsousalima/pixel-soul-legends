@@ -237,6 +237,35 @@ GameConstants.Progression = {
 }
 
 -- =====================================================================
+-- Gear de Raid e Crests [ETAPA 2 / BALANCEAMENTO]
+-- =====================================================================
+
+GameConstants.GearSystem = {
+	Slots = { "Weapon", "Armor", "Accessory", "Relic" },
+	MaxReforge = 10,
+	-- Custo do Reforge do nível L (L = nível atual -> L+1), L = 0..MaxReforge-1:
+	--   Gold = floor(GoldBase * (L + 1) ^ GoldExponent); MarketShards = floor(ShardBase * (L + 1) ^ ShardExponent)
+	ReforgeGoldBase = 2000,
+	ReforgeGoldExponent = 1.6,
+	ReforgeShardBase = 4,
+	ReforgeShardExponent = 1.3,
+	-- Cada nível de Reforge multiplica BaseModifiers por (1 + ReforgePerLevel * nível).
+	ReforgePerLevel = 0.12,
+	SellGoldByRarity = { Epic = 800, Legendary = 2500, Mythic = 8000 },
+}
+
+GameConstants.CrestSystem = {
+	-- Slots por raridade: Rare 2, Epic 3, Mythic 4.
+	SlotsByRarity = { Rare = 2, Epic = 3, Mythic = 4 },
+	-- Custo do reroll = BaseRerollCost * (1 + travas * LockCostMultiplier) * (1 + RerollCount * CountGrowth)
+	RerollCountGrowth = 0.05,
+	MaxRerollCountForCost = 40,
+	-- Gamepass InstantCrestRoll: pula o cooldown de reroll (cliente também pula a animação).
+	RerollCooldownSeconds = 3,
+	SellGoldByRarity = { Rare = 400, Epic = 1500, Mythic = 6000 },
+}
+
+-- =====================================================================
 -- Gacha [BALANCEAMENTO + COMPLIANCE]
 -- =====================================================================
 

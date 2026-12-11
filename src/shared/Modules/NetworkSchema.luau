@@ -49,6 +49,12 @@
 	  LevelUpPet          -> Types.PetInstance         -> Agente 3 (ProgressionService)
 	  MergeDuplicates     -> Types.HeroInstance        -> Agente 3 (ProgressionService)
 	  AwakenHero          -> Types.HeroInstance        -> Agente 3 (ProgressionService)
+	  EquipGear           -> EquipResult               -> Agente 3 (ProgressionService) [ETAPA 2]
+	  UnequipGear         -> EquipResult               -> Agente 3 (ProgressionService) [ETAPA 2]
+	  ReforgeGear         -> ReforgeResult             -> Agente 3 (ProgressionService) [ETAPA 2]
+	  EquipCrest          -> EquipResult               -> Agente 3 (ProgressionService) [ETAPA 2]
+	  UnequipCrest        -> EquipResult               -> Agente 3 (ProgressionService) [ETAPA 2]
+	  RerollCrest         -> RerollResult              -> Agente 3 (ProgressionService) [ETAPA 2]
 	  LockUnit            -> EmptyResult               -> Agente 3 (ProgressionService)
 	  SellUnits           -> SellResult                -> Agente 3 (ProgressionService)
 	  StartBattle         -> Types.BattleStartPacket   -> Agente 3 (ModeManagerService)
@@ -150,6 +156,56 @@ export type MergeDuplicatesRequest = {
 export type AwakenHeroRequest = {
 	HeroUid: string,
 	TxId: string,
+}
+
+-- [ETAPA 2] Gear/Crest. Todos mutam sob PlayerLock e são idempotentes por TxId.
+export type EquipGearRequest = {
+	GearUid: string,
+	HeroUid: string, -- o slot vem do GearDef; substitui o Gear anterior do slot (volta ao inventário)
+	TxId: string,
+}
+
+export type UnequipGearRequest = {
+	GearUid: string,
+	TxId: string,
+}
+
+export type ReforgeGearRequest = {
+	GearUid: string,
+	TxId: string,
+}
+
+export type EquipCrestRequest = {
+	CrestUid: string,
+	HeroUid: string, -- 1 Crest por herói; substitui o anterior
+	TxId: string,
+}
+
+export type UnequipCrestRequest = {
+	CrestUid: string,
+	TxId: string,
+}
+
+export type RerollCrestRequest = {
+	CrestUid: string,
+	LockedSlots: { number }, -- índices 1-based de Rolls a manter (Stat Lock); sem repetição, < Slots
+	TxId: string,
+}
+
+export type EquipResult = {
+	Hero: Types.HeroInstance?, -- herói afetado (nil se o item não estava equipado)
+	Gear: Types.GearInstance?,
+	Crest: Types.CrestInstance?,
+}
+
+export type ReforgeResult = {
+	Gear: Types.GearInstance,
+	Currencies: Types.Currencies,
+}
+
+export type RerollResult = {
+	Crest: Types.CrestInstance,
+	Currencies: Types.Currencies,
 }
 
 export type LockUnitRequest = {
@@ -529,6 +585,90 @@ local function validateAwakenHero(payload: unknown): (AwakenHeroRequest?, string
 	return { HeroUid = heroUid, TxId = txId }, nil
 end
 
+local EQUIP_GEAR_KEYS = keySet({ "GearUid", "HeroUid", "TxId" })
+local function validateEquipGear(payload: unknown): (EquipGearRequest?, string?)
+	local t = V.shape(payload, EQUIP_GEAR_KEYS)
+	if t == nil then
+		return nil, "formato inválido"
+	end
+	local gearUid = V.id(t.GearUid)
+	local heroUid = V.id(t.HeroUid)
+	local txId = V.txId(t.TxId)
+	if gearUid == nil or heroUid == nil or txId == nil then
+		return nil, "campos inválidos"
+	end
+	return { GearUid = gearUid, HeroUid = heroUid, TxId = txId }, nil
+end
+
+local ITEM_TX_KEYS_GEAR = keySet({ "GearUid", "TxId" })
+local function validateGearTx(payload: unknown): (UnequipGearRequest?, string?)
+	local t = V.shape(payload, ITEM_TX_KEYS_GEAR)
+	if t == nil then
+		return nil, "formato inválido"
+	end
+	local gearUid = V.id(t.GearUid)
+	local txId = V.txId(t.TxId)
+	if gearUid == nil or txId == nil then
+		return nil, "campos inválidos"
+	end
+	return { GearUid = gearUid, TxId = txId }, nil
+end
+
+local EQUIP_CREST_KEYS = keySet({ "CrestUid", "HeroUid", "TxId" })
+local function validateEquipCrest(payload: unknown): (EquipCrestRequest?, string?)
+	local t = V.shape(payload, EQUIP_CREST_KEYS)
+	if t == nil then
+		return nil, "formato inválido"
+	end
+	local crestUid = V.id(t.CrestUid)
+	local heroUid = V.id(t.HeroUid)
+	local txId = V.txId(t.TxId)
+	if crestUid == nil or heroUid == nil or txId == nil then
+		return nil, "campos inválidos"
+	end
+	return { CrestUid = crestUid, HeroUid = heroUid, TxId = txId }, nil
+end
+
+local ITEM_TX_KEYS_CREST = keySet({ "CrestUid", "TxId" })
+local function validateUnequipCrest(payload: unknown): (UnequipCrestRequest?, string?)
+	local t = V.shape(payload, ITEM_TX_KEYS_CREST)
+	if t == nil then
+		return nil, "formato inválido"
+	end
+	local crestUid = V.id(t.CrestUid)
+	local txId = V.txId(t.TxId)
+	if crestUid == nil or txId == nil then
+		return nil, "campos inválidos"
+	end
+	return { CrestUid = crestUid, TxId = txId }, nil
+end
+
+local REROLL_CREST_KEYS = keySet({ "CrestUid", "LockedSlots", "TxId" })
+local function validateRerollCrest(payload: unknown): (RerollCrestRequest?, string?)
+	local t = V.shape(payload, REROLL_CREST_KEYS)
+	if t == nil then
+		return nil, "formato inválido"
+	end
+	local crestUid = V.id(t.CrestUid)
+	local txId = V.txId(t.TxId)
+	local raw = V.array(t.LockedSlots, 3)
+	if crestUid == nil or txId == nil or raw == nil then
+		return nil, "campos inválidos"
+	end
+	local seen: { [number]: boolean } = {}
+	local locked: { number } = {}
+	for _, entry in raw do
+		local index = V.integer(entry, 1, 4)
+		if index == nil or seen[index] then
+			return nil, "slot inválido"
+		end
+		seen[index] = true
+		table.insert(locked, index)
+	end
+	table.sort(locked)
+	return { CrestUid = crestUid, LockedSlots = locked, TxId = txId }, nil
+end
+
 local LOCK_KEYS = keySet({ "Uid", "Locked" })
 local function validateLockUnit(payload: unknown): (LockUnitRequest?, string?)
 	local t = V.shape(payload, LOCK_KEYS)
@@ -800,6 +940,12 @@ local Requests = table.freeze({
 	LevelUpPet = request("LevelUpPet", limit(6, 3), true, validateLevelUpPet),
 	MergeDuplicates = request("MergeDuplicates", limit(4, 1), true, validateMergeDuplicates),
 	AwakenHero = request("AwakenHero", limit(3, 0.5), true, validateAwakenHero),
+	EquipGear = request("EquipGear", limit(8, 3), true, validateEquipGear),
+	UnequipGear = request("UnequipGear", limit(8, 3), true, validateGearTx),
+	ReforgeGear = request("ReforgeGear", limit(6, 2), true, validateGearTx),
+	EquipCrest = request("EquipCrest", limit(8, 3), true, validateEquipCrest),
+	UnequipCrest = request("UnequipCrest", limit(8, 3), true, validateUnequipCrest),
+	RerollCrest = request("RerollCrest", limit(6, 1.5), true, validateRerollCrest),
 	LockUnit = request("LockUnit", limit(10, 5), true, validateLockUnit),
 	SellUnits = request("SellUnits", limit(3, 1), true, validateSellUnits),
 	StartBattle = request("StartBattle", limit(3, 0.5), true, validateStartBattle),

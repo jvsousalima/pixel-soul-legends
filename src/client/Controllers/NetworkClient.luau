@@ -145,6 +145,24 @@ local NetworkClient: ClientTypes.NetworkClientApi = {
 	AwakenHero = function(heroUid)
 		return invoke(Requests.AwakenHero.Name, { HeroUid = heroUid, TxId = newTxId() })
 	end,
+	EquipGear = function(gearUid, heroUid)
+		return invoke(Requests.EquipGear.Name, { GearUid = gearUid, HeroUid = heroUid, TxId = newTxId() })
+	end,
+	UnequipGear = function(gearUid)
+		return invoke(Requests.UnequipGear.Name, { GearUid = gearUid, TxId = newTxId() })
+	end,
+	ReforgeGear = function(gearUid)
+		return invoke(Requests.ReforgeGear.Name, { GearUid = gearUid, TxId = newTxId() })
+	end,
+	EquipCrest = function(crestUid, heroUid)
+		return invoke(Requests.EquipCrest.Name, { CrestUid = crestUid, HeroUid = heroUid, TxId = newTxId() })
+	end,
+	UnequipCrest = function(crestUid)
+		return invoke(Requests.UnequipCrest.Name, { CrestUid = crestUid, TxId = newTxId() })
+	end,
+	RerollCrest = function(crestUid, lockedSlots)
+		return invoke(Requests.RerollCrest.Name, { CrestUid = crestUid, LockedSlots = lockedSlots, TxId = newTxId() })
+	end,
 	LockUnit = function(uid, locked)
 		return invoke(Requests.LockUnit.Name, { Uid = uid, Locked = locked })
 	end,

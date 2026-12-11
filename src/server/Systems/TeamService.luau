@@ -6,7 +6,8 @@
 	  empurra a seção "Team", dispara GameEvents.TeamChanged e recalcula a taxa offline.
 	- BuildCombatants: stats finais (CombatMath + Team-Ups + Pet + bônus do Index) para o ModeManager.
 	- Onboarding: no primeiro login concede GameConstants.Onboarding.StarterHeroIds (Soulbound) e já os equipa.
-	- Gear/Crest ([ETAPA 2]) ainda não entram nos stats.
+	- Gear/Crest ([ETAPA 2]): BaseModifiers x Reforge + rolls dos 4 Gears e as passivas do Crest equipados somam
+	  (aditivo) aos modificadores do herói; as passivas de Gear viajam em CombatantSetup.GearEffects.
 	- Taxa offline [BASE: calibrar no playtest]: recompensa repetível do último estágio vencido (mín. 1_1) x
 	  OfflineEfficiency x clamp(Power/RecommendedPower, 0.25, 1) / ASSUMED_BATTLE_SECONDS.
 ]]
@@ -19,6 +20,8 @@ local HeroCatalog = require("@game/ReplicatedStorage/Shared/Constants/HeroCatalo
 local AwakeningCatalog = require("@game/ReplicatedStorage/Shared/Constants/AwakeningCatalog")
 local TeamUpCatalog = require("@game/ReplicatedStorage/Shared/Constants/TeamUpCatalog")
 local PetCatalog = require("@game/ReplicatedStorage/Shared/Constants/PetCatalog")
+local GearCatalog = require("@game/ReplicatedStorage/Shared/Constants/GearCatalog")
+local CrestCatalog = require("@game/ReplicatedStorage/Shared/Constants/CrestCatalog")
 local StageCatalog = require("@game/ReplicatedStorage/Shared/Constants/StageCatalog")
 local ServiceTypes = require("../ServiceTypes")
 local GameEvents = require("../GameEvents")
@@ -62,6 +65,31 @@ local function clamp(value: number, min: number, max: number): number
 		return max
 	end
 	return value
+end
+
+-- Gears (um por slot, validados contra dono e slot) e rolls do Crest equipados num herói.
+local function equipmentOf(
+	profile: Types.ProfileData,
+	hero: Types.HeroInstance
+): ({ CombatMath.EquippedGear }, { Types.CrestRoll }?)
+	local gears: { CombatMath.EquippedGear } = {}
+	for _, slot: Types.GearSlot in GearCatalog.Slots do
+		local uid = hero.GearUids[slot]
+		local instance = if uid ~= nil then profile.Inventory.Gear[uid] else nil
+		local def = if instance ~= nil then GearCatalog.ById[instance.GearId] else nil
+		if instance ~= nil and def ~= nil and def.Slot == slot and instance.EquippedTo == hero.Uid then
+			table.insert(gears, { Def = def, ReforgeLevel = instance.ReforgeLevel, Rolls = instance.Rolls })
+		end
+	end
+	local crestRolls: { Types.CrestRoll }? = nil
+	local crestUid = hero.CrestUid
+	if crestUid ~= nil then
+		local crest = profile.Inventory.Crests[crestUid]
+		if crest ~= nil and CrestCatalog.ById[crest.CrestId] ~= nil and crest.EquippedTo == hero.Uid then
+			crestRolls = crest.Rolls
+		end
+	end
+	return gears, crestRolls
 end
 
 -- Monta o time de um perfil. nil se não houver nenhum herói válido.
@@ -125,7 +153,20 @@ local function buildTeam(profile: Types.ProfileData): BuiltTeam?
 	local heroStats: { Types.StatBlock } = {}
 	for _, entry in entries do
 		local base = CombatMath.HeroStatsAt(entry.Def, entry.Instance.Level, entry.Instance.Duplicates, entry.Awakening)
-		local final = CombatMath.ApplyModifiers(base, modifiers)
+		local gears, crestRolls = equipmentOf(profile, entry.Instance)
+		local heroModifiers = modifiers
+		local gearEffects: { CombatMath.GearEffectResolved }? = nil
+		if #gears > 0 or crestRolls ~= nil then
+			heroModifiers = table.clone(modifiers)
+			for _, modifier in CombatMath.EquipmentModifiers(gears, crestRolls, CrestCatalog.PassiveStat) do
+				table.insert(heroModifiers, modifier)
+			end
+			local effects = CombatMath.EquipmentEffects(gears)
+			if #effects > 0 then
+				gearEffects = effects
+			end
+		end
+		local final = CombatMath.ApplyModifiers(base, heroModifiers)
 		table.insert(heroStats, final)
 		local ultimate = entry.Def.Ultimate
 		if entry.Awakening ~= nil and entry.Awakening.Ultimate ~= nil then
@@ -147,6 +188,7 @@ local function buildTeam(profile: Types.ProfileData): BuiltTeam?
 			Ultimate = ultimate,
 			Passive = entry.Def.Passive,
 			Telegraph = nil,
+			GearEffects = gearEffects,
 		})
 	end
 
